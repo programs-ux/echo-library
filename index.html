@@ -1,0 +1,1039 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#12141d">
+<title>Echo Library — Listen to your PDFs</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<style>
+  :root {
+    --bg: #f4f2ee;
+    --bg-raised: #ffffff;
+    --bg-sunken: #e9e6e0;
+    --text: #1d1f27;
+    --text-dim: #6b6e7b;
+    --accent: #e8871e;
+    --accent-soft: #fbe8d3;
+    --border: #ddd9d2;
+    --shadow: 0 4px 18px rgba(20, 22, 34, .08);
+    --highlight: #fff3e0;
+    --hl-yellow: #ffe9a8;
+    --hl-green: #cfeec3;
+    --hl-blue: #cfe4ff;
+    --hl-pink: #ffd6e7;
+  }
+  [data-theme="dark"] {
+    --bg: #12141d;
+    --bg-raised: #1c1f2b;
+    --bg-sunken: #0d0f16;
+    --text: #eceef4;
+    --text-dim: #9aa0b0;
+    --accent: #f6a03c;
+    --accent-soft: #3a2c1a;
+    --border: #2b2f3e;
+    --shadow: 0 4px 18px rgba(0, 0, 0, .35);
+    --highlight: #33291a;
+    --hl-yellow: #57491a;
+    --hl-green: #24462a;
+    --hl-blue: #1f3a58;
+    --hl-pink: #532a3e;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background: var(--bg); color: var(--text);
+    transition: background .25s, color .25s;
+  }
+  button { font: inherit; color: inherit; background: none; border: none; cursor: pointer; }
+  select { font: inherit; color: var(--text); background: var(--bg-raised); border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; }
+
+  /* ---------- Header ---------- */
+  header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 14px 18px; max-width: 1100px; margin: 0 auto;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 19px; letter-spacing: .2px; }
+  .brand-mark {
+    width: 34px; height: 34px; border-radius: 10px; background: var(--accent);
+    display: grid; place-items: center; color: #fff; font-size: 18px;
+  }
+  .header-actions { display: flex; gap: 8px; }
+  .icon-btn {
+    width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center;
+    background: var(--bg-raised); border: 1px solid var(--border); font-size: 17px;
+  }
+
+  main { max-width: 1100px; margin: 0 auto; padding: 4px 18px 40px; }
+
+  /* ---------- Library ---------- */
+  .lib-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 6px 0 18px; flex-wrap: wrap; }
+  .lib-toolbar h1 { font-size: 26px; }
+  .add-btn {
+    background: var(--accent); color: #fff; font-weight: 600; border-radius: 12px;
+    padding: 11px 18px; box-shadow: var(--shadow);
+  }
+  .book-grid {
+    display: grid; gap: 18px;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  }
+  .book-card {
+    background: var(--bg-raised); border: 1px solid var(--border); border-radius: 16px;
+    overflow: hidden; box-shadow: var(--shadow); display: flex; flex-direction: column;
+    cursor: pointer; position: relative; transition: transform .15s;
+  }
+  .book-card:hover { transform: translateY(-3px); }
+  .book-cover { width: 100%; aspect-ratio: 3/4; object-fit: cover; background: var(--bg-sunken); display: block; }
+  .book-cover-fallback {
+    width: 100%; aspect-ratio: 3/4; background: linear-gradient(160deg, var(--accent), #b05e10);
+    color: #fff; display: grid; place-items: center; padding: 14px; text-align: center; font-weight: 700;
+  }
+  .book-meta { padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 6px; }
+  .book-title { font-size: 14px; font-weight: 600; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .book-sub { font-size: 12px; color: var(--text-dim); }
+  .book-progress { height: 4px; border-radius: 2px; background: var(--bg-sunken); overflow: hidden; }
+  .book-progress > div { height: 100%; background: var(--accent); }
+  .book-delete {
+    position: absolute; top: 8px; right: 8px; width: 28px; height: 28px; border-radius: 50%;
+    background: rgba(0,0,0,.55); color: #fff; font-size: 13px; display: grid; place-items: center;
+  }
+  .empty-state {
+    border: 2px dashed var(--border); border-radius: 20px; padding: 60px 24px; text-align: center;
+    color: var(--text-dim); display: flex; flex-direction: column; gap: 12px; align-items: center;
+  }
+  .empty-state .big { font-size: 44px; }
+  .empty-state h2 { color: var(--text); font-size: 20px; }
+  .drop-active { outline: 3px dashed var(--accent); outline-offset: -3px; border-radius: 20px; }
+
+  /* ---------- Toast ---------- */
+  #toast {
+    position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
+    background: var(--text); color: var(--bg); padding: 10px 18px; border-radius: 12px;
+    font-size: 14px; opacity: 0; pointer-events: none; transition: opacity .25s; z-index: 200; max-width: 90vw; text-align: center;
+  }
+  #toast.show { opacity: 1; }
+
+  /* ---------- Player ---------- */
+  .player { display: flex; flex-direction: column; min-height: calc(100vh - 70px); }
+  .player-top { display: flex; align-items: center; gap: 12px; padding: 4px 0 14px; }
+  .player-top img, .player-top .mini-fallback { width: 52px; height: 68px; border-radius: 8px; object-fit: cover; box-shadow: var(--shadow); }
+  .mini-fallback { background: linear-gradient(160deg, var(--accent), #b05e10); }
+  .player-top-info { flex: 1; min-width: 0; }
+  .player-top-info h2 { font-size: 17px; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .player-top-info .sub { font-size: 13px; color: var(--text-dim); margin-top: 3px; }
+  .back-btn { font-size: 15px; color: var(--text-dim); padding: 8px 10px 8px 0; flex-shrink: 0; }
+
+  .page-nav { display: flex; align-items: center; justify-content: center; gap: 10px; margin-bottom: 10px; }
+  .page-nav button { border: 1px solid var(--border); background: var(--bg-raised); border-radius: 8px; padding: 6px 12px; font-size: 13px; }
+  .page-nav select { max-width: 140px; }
+
+  .reader {
+    flex: 1; background: var(--bg-raised); border: 1px solid var(--border); border-radius: 18px;
+    padding: 22px 22px 26px; font-size: 17px; line-height: 1.75; overflow-y: auto;
+    margin-bottom: 190px; box-shadow: var(--shadow);
+    font-family: Georgia, "Times New Roman", serif;
+  }
+  .reader .sent { cursor: pointer; border-radius: 4px; padding: 1px 2px; }
+  .reader .sent:hover { background: var(--accent-soft); }
+  .reader .sent.active { box-shadow: inset 0 -2px 0 var(--accent); }
+  .reader .sent.active:not(.hl-yellow):not(.hl-green):not(.hl-blue):not(.hl-pink) { background: var(--highlight); }
+  .reader .sent.hl-yellow, .dot-yellow { background: var(--hl-yellow); }
+  .reader .sent.hl-green,  .dot-green  { background: var(--hl-green); }
+  .reader .sent.hl-blue,   .dot-blue   { background: var(--hl-blue); }
+  .reader .sent.hl-pink,   .dot-pink   { background: var(--hl-pink); }
+  .reader .no-text { color: var(--text-dim); font-style: italic; }
+  .mark-ind { font-size: 12px; margin: 0 2px; }
+
+  /* ---------- Overlays: action sheet, note modal, notebook ---------- */
+  .backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, .45); z-index: 150; }
+  .sheet {
+    position: fixed; left: 50%; transform: translateX(-50%); bottom: 0; width: 100%; max-width: 540px;
+    background: var(--bg-raised); border: 1px solid var(--border); border-bottom: none;
+    border-radius: 20px 20px 0 0; padding: 18px 18px calc(18px + env(safe-area-inset-bottom));
+    z-index: 160; display: flex; flex-direction: column; gap: 10px;
+    box-shadow: 0 -8px 30px rgba(0, 0, 0, .25);
+  }
+  .sheet-snippet { font-size: 13.5px; color: var(--text-dim); font-style: italic; line-height: 1.5; font-family: Georgia, serif; }
+  .sheet-btn {
+    text-align: left; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border);
+    background: var(--bg); font-size: 15px; font-weight: 500;
+  }
+  .sheet-btn:active { background: var(--bg-sunken); }
+  .sheet-btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .sheet-btn.danger { color: #d34a4a; }
+  .color-row { display: flex; align-items: center; gap: 10px; padding: 4px 0; }
+  .color-label { font-size: 13px; color: var(--text-dim); font-weight: 600; }
+  .color-dot {
+    width: 32px; height: 32px; border-radius: 50%; border: 2px solid var(--border);
+    font-size: 12px; color: var(--text-dim); display: grid; place-items: center;
+  }
+  .color-dot.sel { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .modal {
+    position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 160;
+    width: min(480px, calc(100vw - 32px)); background: var(--bg-raised); border: 1px solid var(--border);
+    border-radius: 18px; padding: 20px; display: flex; flex-direction: column; gap: 12px; box-shadow: var(--shadow);
+  }
+  .modal h3 { font-size: 17px; }
+  .modal textarea {
+    font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border);
+    border-radius: 12px; padding: 12px; min-height: 110px; resize: vertical;
+  }
+  .modal-btns { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+  .modal-btns .sheet-btn { text-align: center; }
+  .notebook {
+    position: fixed; top: 0; right: 0; bottom: 0; width: min(420px, 100vw); z-index: 160;
+    background: var(--bg-raised); border-left: 1px solid var(--border);
+    padding: 18px 18px calc(18px + env(safe-area-inset-bottom));
+    overflow-y: auto; display: flex; flex-direction: column; gap: 12px;
+  }
+  .nb-top { display: flex; align-items: center; justify-content: space-between; }
+  .nb-top h3 { font-size: 19px; }
+  .nb-item {
+    border: 1px solid var(--border); border-radius: 14px; padding: 12px 14px; cursor: pointer;
+    background: var(--bg); display: flex; flex-direction: column; gap: 6px;
+  }
+  .nb-item.hl-yellow { border-left: 5px solid var(--hl-yellow); }
+  .nb-item.hl-green  { border-left: 5px solid var(--hl-green); }
+  .nb-item.hl-blue   { border-left: 5px solid var(--hl-blue); }
+  .nb-item.hl-pink   { border-left: 5px solid var(--hl-pink); }
+  .nb-head { display: flex; justify-content: space-between; align-items: center; font-size: 12.5px; color: var(--text-dim); font-weight: 600; }
+  .nb-btns button { font-size: 13px; padding: 2px 6px; color: var(--text-dim); }
+  .nb-snippet { font-size: 14px; line-height: 1.5; font-family: Georgia, serif; }
+  .nb-note { font-size: 13.5px; background: var(--accent-soft); border-radius: 10px; padding: 8px 10px; line-height: 1.5; }
+  .nb-empty { color: var(--text-dim); text-align: center; padding: 40px 10px; line-height: 1.7; }
+  .player-top-btns { display: flex; gap: 8px; flex-shrink: 0; }
+  #bm-btn.on { border-color: var(--accent); background: var(--accent-soft); }
+
+  .control-bar {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 100;
+    background: var(--bg-raised); border-top: 1px solid var(--border);
+    padding: 12px 18px calc(14px + env(safe-area-inset-bottom));
+    box-shadow: 0 -6px 24px rgba(0,0,0,.12);
+  }
+  .control-inner { max-width: 700px; margin: 0 auto; display: flex; flex-direction: column; gap: 10px; }
+  .scrub-row { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--text-dim); }
+  .scrub-row input[type=range] { flex: 1; accent-color: var(--accent); height: 22px; }
+  .buttons-row { display: flex; align-items: center; justify-content: center; gap: 22px; }
+  .ctl { font-size: 22px; width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center; }
+  .ctl:active { background: var(--bg-sunken); }
+  .ctl-play {
+    width: 64px; height: 64px; border-radius: 50%; background: var(--accent); color: #fff;
+    font-size: 26px; box-shadow: var(--shadow);
+  }
+  .pill-row { display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap; }
+  .pill {
+    font-size: 12.5px; font-weight: 600; border: 1px solid var(--border); border-radius: 999px;
+    padding: 6px 12px; color: var(--text-dim); background: var(--bg);
+  }
+  .pill.on { color: var(--accent); border-color: var(--accent); }
+  .voice-select { font-size: 12.5px; border-radius: 999px; max-width: 46vw; padding: 6px 10px; }
+
+  @media (max-width: 560px) {
+    header { padding: 12px 14px; }
+    main { padding: 0 14px 40px; }
+    .book-grid { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 12px; }
+    .reader { font-size: 16px; padding: 16px 16px 22px; margin-bottom: 205px; }
+    .buttons-row { gap: 16px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><span class="brand-mark">🎧</span> Echo Library</div>
+  <div class="header-actions">
+    <button class="icon-btn" id="theme-btn" title="Toggle light / dark mode">🌙</button>
+  </div>
+</header>
+<main id="view"></main>
+<input type="file" id="file-input" accept="application/pdf,.pdf" multiple hidden>
+<div id="overlays"></div>
+<div id="toast"></div>
+
+<script>
+'use strict';
+
+/* ================= PDF.js setup ================= */
+// The PDF helper loads from the internet. If it didn't load (offline, blocked
+// network), the app must still open — we only need PDF.js at import time.
+function pdfjsAvailable() { return typeof pdfjsLib !== 'undefined'; }
+(function setupPdfJs() {
+  if (!pdfjsAvailable()) return;
+  pdfjsLib.GlobalWorkerOptions.workerSrc =
+    'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+  // When opened as a local file (file://), a cross-origin worker URL is blocked.
+  // Fetch the worker script and hand pdf.js a same-origin blob URL instead.
+  if (location.protocol === 'file:') {
+    fetch(pdfjsLib.GlobalWorkerOptions.workerSrc)
+      .then(r => r.text())
+      .then(src => {
+        pdfjsLib.GlobalWorkerOptions.workerSrc =
+          URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
+      })
+      .catch(() => {}); // pdf.js falls back to its inline "fake worker"
+  }
+})();
+
+/* ================= IndexedDB ================= */
+const DB_NAME = 'echo_library_v1';
+let _db = null;
+function openDB() {
+  if (_db) return Promise.resolve(_db);
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, 1);
+    req.onupgradeneeded = () => req.result.createObjectStore('books', { keyPath: 'id' });
+    req.onsuccess = () => { _db = req.result; resolve(_db); };
+    req.onerror = () => reject(req.error);
+  });
+}
+async function dbPut(book) {
+  const db = await openDB();
+  return new Promise((res, rej) => {
+    const tx = db.transaction('books', 'readwrite');
+    tx.objectStore('books').put(book);
+    tx.oncomplete = res; tx.onerror = () => rej(tx.error);
+  });
+}
+async function dbAll() {
+  const db = await openDB();
+  return new Promise((res, rej) => {
+    const req = db.transaction('books').objectStore('books').getAll();
+    req.onsuccess = () => res(req.result); req.onerror = () => rej(req.error);
+  });
+}
+async function dbGet(id) {
+  const db = await openDB();
+  return new Promise((res, rej) => {
+    const req = db.transaction('books').objectStore('books').get(id);
+    req.onsuccess = () => res(req.result); req.onerror = () => rej(req.error);
+  });
+}
+async function dbDelete(id) {
+  const db = await openDB();
+  return new Promise((res, rej) => {
+    const tx = db.transaction('books', 'readwrite');
+    tx.objectStore('books').delete(id);
+    tx.oncomplete = res; tx.onerror = () => rej(tx.error);
+  });
+}
+
+/* ================= Utilities ================= */
+const $ = sel => document.querySelector(sel);
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+let toastTimer;
+function toast(msg, ms = 2600) {
+  const t = $('#toast');
+  t.textContent = msg; t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), ms);
+}
+
+/* Split page text into speakable sentences (capped length so no
+   browser's speech engine chokes on a long utterance). */
+function splitSentences(text) {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (!clean) return [];
+  const rough = clean.match(/[^.!?…]+[.!?…]+["')\]»]*\s*|[^.!?…]+$/g) || [clean];
+  const out = [];
+  for (let piece of rough) {
+    piece = piece.trim();
+    if (!piece) continue;
+    while (piece.length > 220) {
+      let cut = piece.lastIndexOf(', ', 220);
+      if (cut < 60) cut = piece.lastIndexOf(' ', 220);
+      if (cut < 1) cut = 220;
+      out.push(piece.slice(0, cut + 1).trim());
+      piece = piece.slice(cut + 1).trim();
+    }
+    if (piece) out.push(piece);
+  }
+  return out;
+}
+
+/* ================= Import ================= */
+async function importPDF(arrayBuffer, filename) {
+  const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+
+  let title = filename.replace(/\.pdf$/i, '').replace(/[_-]+/g, ' ').trim();
+  try {
+    const meta = await pdf.getMetadata();
+    if (meta.info && meta.info.Title && meta.info.Title.trim()) title = meta.info.Title.trim();
+  } catch (e) { /* keep filename */ }
+
+  // sentences: [text, pageNumber]
+  const sentences = [];
+  for (let p = 1; p <= pdf.numPages; p++) {
+    const page = await pdf.getPage(p);
+    const content = await page.getTextContent();
+    const pageText = content.items.map(it => it.str).join(' ');
+    for (const s of splitSentences(pageText)) sentences.push([s, p]);
+    if (p % 10 === 0) toast(`Importing “${title}”… page ${p}/${pdf.numPages}`);
+  }
+
+  // Cover thumbnail from page 1
+  let cover = null;
+  try {
+    const page1 = await pdf.getPage(1);
+    const vp = page1.getViewport({ scale: 1 });
+    const scale = 320 / vp.width;
+    const viewport = page1.getViewport({ scale });
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.ceil(viewport.width);
+    canvas.height = Math.ceil(viewport.height);
+    await page1.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+    cover = canvas.toDataURL('image/jpeg', 0.8);
+  } catch (e) { /* fallback cover in UI */ }
+
+  const book = {
+    id: (crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random())),
+    title,
+    numPages: pdf.numPages,
+    sentences,
+    cover,
+    pos: 0,
+    bookmarks: [],
+    notes: [],
+    highlights: {},
+    addedAt: Date.now()
+  };
+  await dbPut(book);
+  pdf.destroy();
+  return book;
+}
+
+async function handleFiles(fileList) {
+  if (!pdfjsAvailable()) {
+    toast('The PDF helper couldn\'t load — check your internet connection, then close and reopen this page.', 7000);
+    return;
+  }
+  const files = [...fileList].filter(f => /\.pdf$/i.test(f.name) || f.type === 'application/pdf');
+  if (!files.length) { toast('Please choose PDF files.'); return; }
+  for (const f of files) {
+    toast(`Importing “${f.name}”…`, 60000);
+    try {
+      const buf = await f.arrayBuffer();
+      const book = await importPDF(buf, f.name);
+      if (!book.sentences.length) {
+        toast(`“${book.title}” has no readable text — it may be a scanned PDF (images only).`, 6000);
+      } else {
+        toast(`Added “${book.title}” — ${book.sentences.length.toLocaleString()} passages ready to play.`);
+      }
+    } catch (err) {
+      console.error(err);
+      toast(`Couldn't read “${f.name}” — is it a valid PDF?`, 5000);
+    }
+  }
+  renderLibrary();
+}
+
+/* ================= Theme ================= */
+function applyTheme(t) {
+  document.body.dataset.theme = t;
+  localStorage.setItem('echo_theme', t);
+  $('#theme-btn').textContent = t === 'dark' ? '☀️' : '🌙';
+  const m = document.querySelector('meta[name=theme-color]');
+  if (m) m.content = t === 'dark' ? '#12141d' : '#f4f2ee';
+}
+
+/* ================= Player state ================= */
+const RATES = [0.75, 1, 1.25, 1.5, 1.75, 2];
+const SLEEP_OPTS = [0, 15, 30, 45, 60]; // minutes, 0 = off
+
+const player = {
+  book: null,
+  idx: 0,
+  playing: false,
+  session: 0,          // bumped on cancel so stale utterance callbacks are ignored
+  rate: parseFloat(localStorage.getItem('echo_rate') || '1'),
+  voiceURI: localStorage.getItem('echo_voice') || '',
+  sleepMin: 0,
+  sleepTimer: null,
+  renderedPage: -1,
+  sinceSave: 0
+};
+
+let voices = [];
+function refreshVoices() {
+  voices = speechSynthesis.getVoices();
+  const sel = $('#voice-select');
+  if (sel) sel.innerHTML = voiceOptionsHtml();
+}
+if ('speechSynthesis' in window) {
+  refreshVoices();
+  speechSynthesis.onvoiceschanged = refreshVoices;
+}
+/* Rank voices by how natural they sound. Premium/Enhanced system voices and
+   neural voices are far less robotic than the basic defaults, and novelty
+   voices (Zarvox, Bells, …) should never be auto-picked. */
+function voiceScore(v) {
+  const n = v.name.toLowerCase();
+  let score = 0;
+  if (/premium/.test(n)) score += 100;
+  else if (/enhanced/.test(n)) score += 90;
+  else if (/natural|neural/.test(n)) score += 80;
+  else if (/siri/.test(n)) score += 70;
+  else if (/^google/.test(n)) score += 60;
+  else if (/microsoft.+online/.test(n)) score += 60;
+  if (/\b(ava|zoe|evan|allison|samantha|nathan|noelle|aaron|nicky|joelle|tom)\b/.test(n)) score += 15;
+  if (/\b(albert|bad news|bahh|bells|boing|bubbles|cellos|good news|jester|organ|superstar|trinoids|whisper|wobble|zarvox|fred|junior|kathy|ralph|rocko|shelley|grandma|grandpa|eddy|flo|reed|sandy)\b/.test(n)) score -= 200;
+  const lang = (navigator.language || 'en').slice(0, 2).toLowerCase();
+  if (v.lang.toLowerCase().startsWith(lang)) score += 30;
+  else if (v.lang.toLowerCase().startsWith('en')) score += 10;
+  return score;
+}
+function rankedVoices() {
+  return [...voices].sort((a, b) => voiceScore(b) - voiceScore(a) || a.name.localeCompare(b.name));
+}
+function bestVoice() { return rankedVoices()[0] || null; }
+function voiceOptionsHtml() {
+  if (!voices.length) return '<option value="">Auto — most natural</option>';
+  return '<option value="">Auto — most natural</option>' + rankedVoices().map((v, idx) =>
+    `<option value="${escapeHtml(v.voiceURI)}" ${v.voiceURI === player.voiceURI ? 'selected' : ''}>` +
+    `${idx < 3 ? '★ ' : ''}${escapeHtml(v.name)} (${escapeHtml(v.lang)})</option>`).join('');
+}
+function currentVoice() {
+  return voices.find(v => v.voiceURI === player.voiceURI) || bestVoice();
+}
+
+function savePosition() {
+  if (!player.book) return;
+  player.book.pos = player.idx;
+  dbPut(player.book).catch(() => {});
+}
+
+/* A human reader breathes and inflects: questions rise, exclamations get
+   energy, headings sit a touch lower and slower. */
+function isHeading(t) {
+  return /^(chapter|part|section|book|prologue|epilogue|introduction|appendix)\b/i.test(t) && t.length < 40;
+}
+function shapeUtterance(u, text) {
+  u.rate = player.rate;
+  u.pitch = 1;
+  const t = text.trim();
+  if (/\?["')\]»]*$/.test(t)) u.pitch = 1.08;
+  else if (/!["')\]»]*$/.test(t)) { u.pitch = 1.05; u.rate = Math.min(player.rate * 1.04, 2); }
+  else if (isHeading(t)) { u.pitch = 0.95; u.rate = Math.max(player.rate * 0.92, 0.5); }
+}
+/* Silence between utterances: a beat after a full stop, barely any inside a
+   split-up long sentence, a longer breath after headings and page turns. */
+function gapAfter(cur, next) {
+  const t = cur[0].trim();
+  let ms = /[.!?…]["')\]»]*$/.test(t) ? 320 : 130;
+  if (isHeading(t)) ms = 750;
+  if (next && next[1] !== cur[1]) ms = Math.max(ms, 650);
+  return ms / player.rate;
+}
+function speakNext() {
+  if (!player.playing || !player.book) return;
+  const s = player.book.sentences[player.idx];
+  if (!s) { // finished the book
+    player.playing = false;
+    savePosition();
+    updatePlayerUI();
+    toast('🎉 The end! You finished this book.');
+    return;
+  }
+  const mySession = player.session;
+  const u = new SpeechSynthesisUtterance(s[0]);
+  shapeUtterance(u, s[0]);
+  const v = currentVoice();
+  if (v) u.voice = v;
+  u.onend = () => {
+    if (mySession !== player.session || !player.playing) return;
+    const cur = player.book.sentences[player.idx];
+    player.idx++;
+    if (++player.sinceSave >= 5) { player.sinceSave = 0; savePosition(); }
+    updatePlayerUI();
+    const next = player.book.sentences[player.idx];
+    setTimeout(() => {
+      if (mySession === player.session && player.playing) speakNext();
+    }, gapAfter(cur, next));
+  };
+  u.onerror = e => {
+    if (mySession !== player.session || !player.playing) return;
+    if (e.error === 'interrupted' || e.error === 'canceled') return;
+    player.idx++; // skip a sentence the engine refuses, keep going
+    speakNext();
+  };
+  speechSynthesis.speak(u);
+}
+
+function play() {
+  if (!player.book || !player.book.sentences.length) return;
+  if (player.idx >= player.book.sentences.length) player.idx = 0;
+  player.playing = true;
+  player.session++;
+  speechSynthesis.cancel();
+  speakNext();
+  updatePlayerUI();
+}
+function pause() {
+  player.playing = false;
+  player.session++;
+  speechSynthesis.cancel();
+  savePosition();
+  updatePlayerUI();
+}
+function togglePlay() { player.playing ? pause() : play(); }
+function jumpTo(i) {
+  if (!player.book) return;
+  const was = player.playing;
+  player.playing = false;
+  player.session++;
+  speechSynthesis.cancel();
+  player.idx = Math.max(0, Math.min(i, player.book.sentences.length - 1));
+  savePosition();
+  if (was) { player.playing = true; speakNext(); }
+  updatePlayerUI();
+}
+function jumpToPage(p) {
+  const i = player.book.sentences.findIndex(s => s[1] >= p);
+  jumpTo(i === -1 ? player.book.sentences.length - 1 : i);
+}
+function cycleRate() {
+  const i = RATES.indexOf(player.rate);
+  player.rate = RATES[(i + 1) % RATES.length];
+  localStorage.setItem('echo_rate', player.rate);
+  if (player.playing) { player.session++; speechSynthesis.cancel(); speakNext(); }
+  updatePlayerUI();
+}
+function cycleSleep() {
+  const i = SLEEP_OPTS.indexOf(player.sleepMin);
+  player.sleepMin = SLEEP_OPTS[(i + 1) % SLEEP_OPTS.length];
+  clearTimeout(player.sleepTimer);
+  if (player.sleepMin > 0) {
+    player.sleepTimer = setTimeout(() => {
+      player.sleepMin = 0;
+      pause();
+      toast('😴 Sleep timer — paused for you.');
+    }, player.sleepMin * 60000);
+    toast(`Sleep timer: pausing in ${player.sleepMin} min.`);
+  } else {
+    toast('Sleep timer off.');
+  }
+  updatePlayerUI();
+}
+function stopPlaybackAndLeave() {
+  player.playing = false;
+  player.session++;
+  speechSynthesis.cancel();
+  clearTimeout(player.sleepTimer);
+  player.sleepMin = 0;
+  savePosition();
+  player.book = null;
+  player.renderedPage = -1;
+}
+window.addEventListener('beforeunload', () => { if (player.book) savePosition(); });
+
+/* ================= Views ================= */
+async function renderLibrary() {
+  stopSpeechIfLeavingPlayer();
+  const books = (await dbAll()).sort((a, b) => b.addedAt - a.addedAt);
+  const view = $('#view');
+  const grid = books.map(b => {
+    const pct = b.sentences.length ? Math.round(100 * b.pos / b.sentences.length) : 0;
+    const coverHtml = b.cover
+      ? `<img class="book-cover" src="${b.cover}" alt="">`
+      : `<div class="book-cover-fallback">${escapeHtml(b.title.slice(0, 60))}</div>`;
+    return `
+      <div class="book-card" data-action="open" data-id="${b.id}">
+        ${coverHtml}
+        <button class="book-delete" data-action="delete" data-id="${b.id}" title="Remove book">✕</button>
+        <div class="book-meta">
+          <div class="book-title">${escapeHtml(b.title)}</div>
+          <div class="book-sub">${b.numPages} pages · ${pct > 0 ? pct + '% done' : 'Not started'}${markSummary(b)}</div>
+          <div class="book-progress"><div style="width:${pct}%"></div></div>
+        </div>
+      </div>`;
+  }).join('');
+
+  view.innerHTML = `
+    <div class="lib-toolbar">
+      <h1>Your Library</h1>
+      <button class="add-btn" data-action="add">＋ Add PDFs</button>
+    </div>
+    ${books.length ? `<div class="book-grid">${grid}</div>` : `
+      <div class="empty-state" id="empty-state">
+        <div class="big">📚</div>
+        <h2>No books yet</h2>
+        <p>Tap <b>Add PDFs</b> — or drag &amp; drop PDF files anywhere on this page.<br>
+        PDFs with selectable text work best (scanned image-only PDFs can't be read aloud).</p>
+        <button class="add-btn" data-action="add">＋ Add your first PDF</button>
+      </div>`}
+  `;
+}
+
+async function openBook(id) {
+  const book = await dbGet(id);
+  if (!book) return;
+  // Books imported before marks existed get the fields on first open.
+  book.bookmarks = book.bookmarks || [];
+  book.notes = book.notes || [];
+  book.highlights = book.highlights || {};
+  if (!book.sentences.length) {
+    toast('This PDF has no readable text (probably scanned images), so it can\'t be played.', 5500);
+    return;
+  }
+  player.book = book;
+  player.idx = Math.min(book.pos || 0, book.sentences.length - 1);
+  player.renderedPage = -1;
+  renderPlayer();
+}
+
+function renderPlayer() {
+  const b = player.book;
+  const coverHtml = b.cover
+    ? `<img src="${b.cover}" alt="">`
+    : `<div class="mini-fallback"></div>`;
+  const pageOpts = Array.from({ length: b.numPages }, (_, i) =>
+    `<option value="${i + 1}">Page ${i + 1}</option>`).join('');
+
+  $('#view').innerHTML = `
+    <div class="player">
+      <div class="player-top">
+        <button class="back-btn" data-action="back">‹ Library</button>
+        ${coverHtml}
+        <div class="player-top-info">
+          <h2>${escapeHtml(b.title)}</h2>
+          <div class="sub" id="progress-label"></div>
+        </div>
+        <div class="player-top-btns">
+          <button class="icon-btn" id="bm-btn" data-action="bookmark-current" title="Bookmark this passage">🔖</button>
+          <button class="icon-btn" data-action="notebook" title="Your bookmarks, highlights & notes">📓</button>
+        </div>
+      </div>
+      <div class="page-nav">
+        <button data-action="prev-page">‹ Prev page</button>
+        <select id="page-select">${pageOpts}</select>
+        <button data-action="next-page">Next page ›</button>
+      </div>
+      <div class="reader" id="reader"></div>
+    </div>
+    <div class="control-bar">
+      <div class="control-inner">
+        <div class="scrub-row">
+          <span id="pct-label">0%</span>
+          <input type="range" id="scrubber" min="0" max="${b.sentences.length - 1}" value="${player.idx}">
+          <span id="page-label"></span>
+        </div>
+        <div class="buttons-row">
+          <button class="ctl" data-action="back-sent" title="Back one passage">⏮</button>
+          <button class="ctl ctl-play" id="play-btn" data-action="toggle-play" title="Play / pause">▶</button>
+          <button class="ctl" data-action="fwd-sent" title="Forward one passage">⏭</button>
+        </div>
+        <div class="pill-row">
+          <button class="pill" id="rate-pill" data-action="rate">1×</button>
+          <button class="pill" id="sleep-pill" data-action="sleep">😴 Off</button>
+          <select class="voice-select" id="voice-select">${voiceOptionsHtml()}</select>
+        </div>
+      </div>
+    </div>
+  `;
+
+  $('#scrubber').addEventListener('change', e => jumpTo(parseInt(e.target.value, 10)));
+  $('#page-select').addEventListener('change', e => jumpToPage(parseInt(e.target.value, 10)));
+  $('#voice-select').addEventListener('change', e => {
+    player.voiceURI = e.target.value;
+    localStorage.setItem('echo_voice', player.voiceURI);
+    if (player.playing) { player.session++; speechSynthesis.cancel(); speakNext(); }
+  });
+  updatePlayerUI();
+}
+
+function renderReaderPage(pageNum) {
+  const b = player.book;
+  const reader = $('#reader');
+  if (!reader) return;
+  const parts = [];
+  b.sentences.forEach((s, i) => {
+    if (s[1] !== pageNum) return;
+    const hl = b.highlights[i] ? ' hl-' + b.highlights[i] : '';
+    const bm = b.bookmarks.some(m => m.i === i) ? '<span class="mark-ind">🔖</span>' : '';
+    const note = b.notes.some(n => n.i === i) ? '<sup class="mark-ind">📝</sup>' : '';
+    parts.push(`<span class="sent${hl}" data-i="${i}">${bm}${escapeHtml(s[0])}${note}</span> `);
+  });
+  reader.innerHTML = parts.length ? parts.join('')
+    : '<span class="no-text">No readable text on this page.</span>';
+  player.renderedPage = pageNum;
+}
+
+function updatePlayerUI() {
+  const b = player.book;
+  if (!b || !$('#reader')) return;
+  const s = b.sentences[Math.min(player.idx, b.sentences.length - 1)];
+  const pageNum = s ? s[1] : b.numPages;
+
+  if (player.renderedPage !== pageNum) {
+    renderReaderPage(pageNum);
+    const sel = $('#page-select');
+    if (sel) sel.value = pageNum;
+  }
+  document.querySelectorAll('.sent.active').forEach(el => el.classList.remove('active'));
+  const cur = document.querySelector(`.sent[data-i="${player.idx}"]`);
+  if (cur) {
+    cur.classList.add('active');
+    if (player.playing) cur.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }
+
+  const pct = Math.round(100 * player.idx / Math.max(1, b.sentences.length - 1));
+  $('#pct-label').textContent = pct + '%';
+  $('#page-label').textContent = `p. ${pageNum} / ${b.numPages}`;
+  $('#progress-label').textContent =
+    `${pct}% · passage ${Math.min(player.idx + 1, b.sentences.length)} of ${b.sentences.length}`;
+  $('#scrubber').value = player.idx;
+  $('#play-btn').textContent = player.playing ? '⏸' : '▶';
+  const bmBtn = $('#bm-btn');
+  if (bmBtn) bmBtn.classList.toggle('on', b.bookmarks.some(m => m.i === player.idx));
+  $('#rate-pill').textContent = player.rate + '×';
+  const sleep = $('#sleep-pill');
+  sleep.textContent = player.sleepMin ? `😴 ${player.sleepMin}m` : '😴 Off';
+  sleep.classList.toggle('on', player.sleepMin > 0);
+}
+
+function stopSpeechIfLeavingPlayer() {
+  if (player.book) stopPlaybackAndLeave();
+}
+
+/* ============ Bookmarks, highlights & notes ============ */
+const HL_COLORS = ['yellow', 'green', 'blue', 'pink'];
+const ui = { sheetIdx: -1 };
+
+function markSummary(b) {
+  const parts = [];
+  if (b.bookmarks && b.bookmarks.length) parts.push('🔖 ' + b.bookmarks.length);
+  const hl = b.highlights ? Object.keys(b.highlights).length : 0;
+  if (hl) parts.push('🖍 ' + hl);
+  if (b.notes && b.notes.length) parts.push('📝 ' + b.notes.length);
+  return parts.length ? '<br>' + parts.join(' · ') : '';
+}
+
+function persistBook() { if (player.book) dbPut(player.book).catch(() => {}); }
+
+function closeOverlays() { $('#overlays').innerHTML = ''; ui.sheetIdx = -1; }
+
+function refreshReader() {
+  if (player.book && player.renderedPage > 0) {
+    renderReaderPage(player.renderedPage);
+    updatePlayerUI();
+  }
+}
+
+function snippetOf(text, max = 150) {
+  return escapeHtml(text.length > max ? text.slice(0, max).trim() + '…' : text);
+}
+
+function openActionSheet(i) {
+  const b = player.book;
+  if (!b || !b.sentences[i]) return;
+  ui.sheetIdx = i;
+  const isBm = b.bookmarks.some(m => m.i === i);
+  const note = b.notes.find(n => n.i === i);
+  const curHl = b.highlights[i];
+  $('#overlays').innerHTML = `
+    <div class="backdrop" data-action="close-overlay"></div>
+    <div class="sheet">
+      <div class="sheet-snippet">“${snippetOf(b.sentences[i][0])}”</div>
+      <div class="color-row">
+        <span class="color-label">Highlight:</span>
+        ${HL_COLORS.map(c =>
+          `<button class="color-dot dot-${c} ${curHl === c ? 'sel' : ''}" data-action="hl" data-color="${c}" title="Highlight ${c}"></button>`).join('')}
+        <button class="color-dot ${!curHl ? 'sel' : ''}" data-action="hl" data-color="" title="Remove highlight">✕</button>
+      </div>
+      <button class="sheet-btn" data-action="sheet-play">▶&ensp;Listen from here</button>
+      <button class="sheet-btn" data-action="sheet-note">📝&ensp;${note ? 'Edit note' : 'Add a note'}</button>
+      <button class="sheet-btn" data-action="sheet-bookmark">🔖&ensp;${isBm ? 'Remove bookmark' : 'Bookmark this passage'}</button>
+    </div>`;
+}
+
+function toggleBookmark(i) {
+  const b = player.book;
+  if (!b || !b.sentences[i]) return;
+  const at = b.bookmarks.findIndex(m => m.i === i);
+  if (at > -1) { b.bookmarks.splice(at, 1); toast('Bookmark removed.'); }
+  else { b.bookmarks.push({ i, at: Date.now() }); toast('🔖 Bookmarked — find it in your notebook.'); }
+  persistBook();
+  refreshReader();
+}
+
+function openNoteModal(i) {
+  const b = player.book;
+  if (!b || !b.sentences[i]) return;
+  ui.sheetIdx = i;
+  const note = b.notes.find(n => n.i === i);
+  $('#overlays').innerHTML = `
+    <div class="backdrop" data-action="close-overlay"></div>
+    <div class="modal">
+      <h3>${note ? '📝 Edit note' : '📝 New note'}</h3>
+      <div class="sheet-snippet">“${snippetOf(b.sentences[i][0])}”</div>
+      <textarea id="note-text" placeholder="Your thoughts about this passage…">${note ? escapeHtml(note.text) : ''}</textarea>
+      <div class="modal-btns">
+        ${note ? '<button class="sheet-btn danger" data-action="note-delete">Delete</button>' : ''}
+        <button class="sheet-btn" data-action="close-overlay">Cancel</button>
+        <button class="sheet-btn primary" data-action="note-save">Save note</button>
+      </div>
+    </div>`;
+  $('#note-text').focus();
+}
+
+function saveNoteFromModal() {
+  const b = player.book, i = ui.sheetIdx;
+  const text = $('#note-text').value.trim();
+  const at = b.notes.findIndex(n => n.i === i);
+  if (!text) { if (at > -1) b.notes.splice(at, 1); }
+  else if (at > -1) { b.notes[at].text = text; b.notes[at].at = Date.now(); }
+  else b.notes.push({ i, text, at: Date.now() });
+  persistBook();
+  closeOverlays();
+  refreshReader();
+  if (text) toast('📝 Note saved to your notebook.');
+}
+
+function openNotebook() {
+  const b = player.book;
+  if (!b) return;
+  const items = [];
+  b.bookmarks.forEach(m => items.push({ kind: 'bookmark', icon: '🔖', label: 'Bookmark', i: m.i }));
+  Object.entries(b.highlights).forEach(([i, c]) => items.push({ kind: 'highlight', icon: '🖍', label: 'Highlight', i: +i, color: c }));
+  b.notes.forEach(n => items.push({ kind: 'note', icon: '📝', label: 'Note', i: n.i, text: n.text }));
+  items.sort((a, z) => a.i - z.i);
+  const rows = items.map(it => {
+    const s = b.sentences[it.i];
+    if (!s) return '';
+    return `
+      <div class="nb-item ${it.color ? 'hl-' + it.color : ''}" data-action="nb-jump" data-i="${it.i}">
+        <div class="nb-head">
+          <span>${it.icon} ${it.label} · p. ${s[1]}</span>
+          <span class="nb-btns">
+            ${it.kind === 'note' ? `<button data-action="nb-edit" data-i="${it.i}" title="Edit note">✏️</button>` : ''}
+            <button data-action="nb-del" data-kind="${it.kind}" data-i="${it.i}" title="Delete">✕</button>
+          </span>
+        </div>
+        <div class="nb-snippet">“${snippetOf(s[0], 160)}”</div>
+        ${it.text ? `<div class="nb-note">${escapeHtml(it.text)}</div>` : ''}
+      </div>`;
+  }).join('');
+  $('#overlays').innerHTML = `
+    <div class="backdrop" data-action="close-overlay"></div>
+    <aside class="notebook">
+      <div class="nb-top"><h3>📓 Notebook</h3><button class="icon-btn" data-action="close-overlay">✕</button></div>
+      ${items.length ? rows : `<div class="nb-empty">Nothing saved yet.<br><br>Tap any sentence while reading to highlight it, bookmark it, or jot down a note — everything lands here.</div>`}
+    </aside>`;
+}
+
+/* ================= Event wiring ================= */
+document.addEventListener('click', async e => {
+  const target = e.target.closest('[data-action], .sent');
+  if (!target) return;
+
+  if (target.classList.contains('sent')) {
+    openActionSheet(parseInt(target.dataset.i, 10));
+    return;
+  }
+  const action = target.dataset.action;
+  if (action === 'add') $('#file-input').click();
+  else if (action === 'open') openBook(target.dataset.id);
+  else if (action === 'delete') {
+    e.stopPropagation();
+    const book = await dbGet(target.dataset.id);
+    if (book && confirm(`Remove “${book.title}” from your library?`)) {
+      await dbDelete(target.dataset.id);
+      renderLibrary();
+    }
+  }
+  else if (action === 'back') renderLibrary();
+  else if (action === 'toggle-play') togglePlay();
+  else if (action === 'back-sent') jumpTo(player.idx - 1);
+  else if (action === 'fwd-sent') jumpTo(player.idx + 1);
+  else if (action === 'prev-page') jumpToPage(Math.max(1, player.renderedPage - 1));
+  else if (action === 'next-page') jumpToPage(Math.min(player.book.numPages, player.renderedPage + 1));
+  else if (action === 'rate') cycleRate();
+  else if (action === 'sleep') cycleSleep();
+  else if (action === 'close-overlay') closeOverlays();
+  else if (action === 'bookmark-current') toggleBookmark(player.idx);
+  else if (action === 'notebook') openNotebook();
+  else if (action === 'hl') {
+    const c = target.dataset.color;
+    if (c) player.book.highlights[ui.sheetIdx] = c;
+    else delete player.book.highlights[ui.sheetIdx];
+    persistBook();
+    closeOverlays();
+    refreshReader();
+    if (c) toast('🖍 Highlighted.');
+  }
+  else if (action === 'sheet-play') {
+    const i = ui.sheetIdx;
+    closeOverlays();
+    jumpTo(i);
+    if (!player.playing) play();
+  }
+  else if (action === 'sheet-note') openNoteModal(ui.sheetIdx);
+  else if (action === 'sheet-bookmark') { toggleBookmark(ui.sheetIdx); closeOverlays(); }
+  else if (action === 'note-save') saveNoteFromModal();
+  else if (action === 'note-delete') {
+    const b = player.book;
+    b.notes = b.notes.filter(n => n.i !== ui.sheetIdx);
+    persistBook();
+    closeOverlays();
+    refreshReader();
+    toast('Note deleted.');
+  }
+  else if (action === 'nb-jump') { const i = +target.dataset.i; closeOverlays(); jumpTo(i); }
+  else if (action === 'nb-edit') openNoteModal(+target.dataset.i);
+  else if (action === 'nb-del') {
+    const i = +target.dataset.i, kind = target.dataset.kind, b = player.book;
+    if (kind === 'bookmark') b.bookmarks = b.bookmarks.filter(m => m.i !== i);
+    else if (kind === 'highlight') delete b.highlights[i];
+    else b.notes = b.notes.filter(n => n.i !== i);
+    persistBook();
+    refreshReader();
+    openNotebook();
+  }
+}, true);
+
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeOverlays(); });
+
+$('#file-input').addEventListener('change', e => {
+  handleFiles(e.target.files);
+  e.target.value = '';
+});
+$('#theme-btn').addEventListener('click', () =>
+  applyTheme(document.body.dataset.theme === 'dark' ? 'light' : 'dark'));
+
+// Drag & drop import
+window.addEventListener('dragover', e => {
+  e.preventDefault();
+  const es = $('#empty-state'); if (es) es.classList.add('drop-active');
+});
+window.addEventListener('dragleave', () => {
+  const es = $('#empty-state'); if (es) es.classList.remove('drop-active');
+});
+window.addEventListener('drop', e => {
+  e.preventDefault();
+  const es = $('#empty-state'); if (es) es.classList.remove('drop-active');
+  if (e.dataTransfer && e.dataTransfer.files.length) handleFiles(e.dataTransfer.files);
+});
+
+/* ================= Init ================= */
+(function init() {
+  const saved = localStorage.getItem('echo_theme');
+  applyTheme(saved || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'));
+  if (!RATES.includes(player.rate)) player.rate = 1;
+  if (!('speechSynthesis' in window)) {
+    $('#view').innerHTML = `<div class="empty-state"><div class="big">😕</div>
+      <h2>Speech isn't supported here</h2>
+      <p>This browser doesn't support text-to-speech. Try Chrome, Edge, or Safari.</p></div>`;
+    return;
+  }
+  renderLibrary();
+})();
+
+// Exposed for testing: import a PDF from an ArrayBuffer without the file picker.
+window._echoImport = importPDF;
+window._echoRenderLibrary = renderLibrary;
+</script>
+</body>
+</html>
