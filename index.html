@@ -139,12 +139,31 @@
   .reader .sent:hover { background: var(--accent-soft); }
   .reader .sent.active { box-shadow: inset 0 -2px 0 var(--accent); }
   .reader .sent.active:not(.hl-yellow):not(.hl-green):not(.hl-blue):not(.hl-pink) { background: var(--highlight); }
-  .reader .sent.hl-yellow, .dot-yellow { background: var(--hl-yellow); }
-  .reader .sent.hl-green,  .dot-green  { background: var(--hl-green); }
-  .reader .sent.hl-blue,   .dot-blue   { background: var(--hl-blue); }
-  .reader .sent.hl-pink,   .dot-pink   { background: var(--hl-pink); }
+  .reader .sent.hl-yellow, .reader mark.hl-yellow, .dot-yellow { background: var(--hl-yellow); }
+  .reader .sent.hl-green,  .reader mark.hl-green,  .dot-green  { background: var(--hl-green); }
+  .reader .sent.hl-blue,   .reader mark.hl-blue,   .dot-blue   { background: var(--hl-blue); }
+  .reader .sent.hl-pink,   .reader mark.hl-pink,   .dot-pink   { background: var(--hl-pink); }
   .reader .no-text { color: var(--text-dim); font-style: italic; }
   .mark-ind { font-size: 12px; margin: 0 2px; }
+  .reader mark.wm { color: inherit; padding: 1px 2px; border-radius: 4px; cursor: pointer; box-shadow: inset 0 -2px 0 rgba(128, 128, 128, .55); }
+
+  /* ---------- Selection mini-toolbar & dictionary ---------- */
+  #mini-bar {
+    position: fixed; z-index: 170; display: flex; align-items: center; gap: 8px;
+    background: var(--bg-raised); border: 1px solid var(--border); border-radius: 999px;
+    padding: 7px 12px; box-shadow: 0 6px 24px rgba(0, 0, 0, .25);
+  }
+  #mini-bar .color-dot { width: 26px; height: 26px; }
+  #mini-bar .mb-act { font-size: 16px; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; }
+  #mini-bar .mb-act:active { background: var(--bg-sunken); }
+  .wm-note {
+    font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border);
+    border-radius: 12px; padding: 10px 12px; min-height: 70px; resize: vertical;
+  }
+  .def-list { display: flex; flex-direction: column; gap: 8px; max-height: 40vh; overflow-y: auto; font-size: 14px; }
+  .def-item { line-height: 1.55; }
+  .def-item .pos { color: var(--accent); font-weight: 600; font-style: italic; margin-right: 6px; }
+  .def-phon { color: var(--text-dim); font-size: 13px; }
 
   /* ---------- Overlays: action sheet, note modal, notebook ---------- */
   .backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, .45); z-index: 150; }
@@ -249,6 +268,7 @@
 <main id="view"></main>
 <input type="file" id="file-input" accept="application/pdf,.pdf" multiple hidden>
 <div id="overlays"></div>
+<div id="mini-bar" hidden></div>
 <div id="toast"></div>
 
 <script>
@@ -333,14 +353,26 @@ function toast(msg, ms = 2600) {
 }
 
 /* Split page text into speakable sentences (capped length so no
-   browser's speech engine chokes on a long utterance). */
+   browser's speech engine chokes on a long utterance).
+   Periods inside decimals ("2.0"), abbreviations ("Dr.", "U.S.") and
+   initials must NOT end a sentence — otherwise "Emotional Intelligence 2.0"
+   is spoken as "…two." then "oh…". */
+const SPLIT_VER = 2;
 function splitSentences(text) {
-  const clean = text.replace(/\s+/g, ' ').trim();
+  let clean = text.replace(/\s+/g, ' ').trim();
   if (!clean) return [];
+  const DOT = '\u0001';
+  clean = clean
+    .replace(/(\d)\.(\d)/g, `$1${DOT}$2`)
+    .replace(/\b(Mr|Mrs|Ms|Dr|Prof|Rev|Sr|Jr|St|Mt|vs|etc|Fig|Vol|Ch|pp|Inc|Ltd|Co|approx)\./g, `$1${DOT}`)
+    .replace(/\b([eE])\.([gG])\./g, `$1${DOT}$2${DOT}`)
+    .replace(/\b([iI])\.([eE])\./g, `$1${DOT}$2${DOT}`)
+    .replace(/\b(U)\.(S|K|N)\./g, `$1${DOT}$2${DOT}`)
+    .replace(/\b([A-Z])\.(?=\s?[A-Z]\.)/g, `$1${DOT}`);
   const rough = clean.match(/[^.!?…]+[.!?…]+["')\]»]*\s*|[^.!?…]+$/g) || [clean];
   const out = [];
   for (let piece of rough) {
-    piece = piece.trim();
+    piece = piece.replace(/\u0001/g, '.').trim();
     if (!piece) continue;
     while (piece.length > 220) {
       let cut = piece.lastIndexOf(', ', 220);
@@ -350,6 +382,68 @@ function splitSentences(text) {
       piece = piece.slice(cut + 1).trim();
     }
     if (piece) out.push(piece);
+  }
+  return out;
+}
+
+/* Books imported with the old splitter have sentences broken at decimals
+   and abbreviations. Rebuild them and carry the reader's marks across by
+   matching sentence text. */
+function migrateSplitting(book) {
+  if (book.splitVer === SPLIT_VER) return false;
+  const old = book.sentences;
+  const pageText = new Map();
+  old.forEach(s => pageText.set(s[1], pageText.has(s[1]) ? pageText.get(s[1]) + ' ' + s[0] : s[0]));
+  const fresh = [];
+  const pageStart = new Map();
+  [...pageText.keys()].sort((a, b) => a - b).forEach(p => {
+    pageStart.set(p, fresh.length);
+    for (const t of splitSentences(pageText.get(p))) fresh.push([t, p]);
+  });
+  const remap = oldIdx => {
+    const o = old[oldIdx];
+    if (!o) return 0;
+    const probe = o[0].slice(0, 30);
+    const from = pageStart.get(o[1]) || 0;
+    for (let j = from; j < fresh.length && fresh[j][1] === o[1]; j++) {
+      if (fresh[j][0].includes(probe) || probe.includes(fresh[j][0].slice(0, 30))) return j;
+    }
+    return Math.min(from, fresh.length - 1);
+  };
+  (book.bookmarks || []).forEach(m => m.i = remap(m.i));
+  (book.notes || []).forEach(n => n.i = remap(n.i));
+  const nh = {};
+  Object.entries(book.highlights || {}).forEach(([i, c]) => { nh[remap(+i)] = c; });
+  book.highlights = nh;
+  book.pos = remap(book.pos || 0);
+  book.sentences = fresh;
+  book.splitVer = SPLIT_VER;
+  return true;
+}
+
+/* PDF text comes in fragments that may split words apart ("D", "r", ".").
+   Join fragments using their positions on the page: only insert a space when
+   there is a real visual gap or a line break — never inside a word. */
+function joinTextItems(items) {
+  let out = '', prev = null;
+  for (const it of items) {
+    if (!it.str) { if (it.hasEOL) out += ' '; continue; }
+    if (prev) {
+      const sameLine = Math.abs(it.transform[5] - prev.transform[5]) < 2;
+      if (!sameLine) {
+        // de-hyphenate words split across lines: "emo-" + "tional"
+        if (/[a-z]-$/.test(out) && /^[a-z]/.test(it.str)) out = out.slice(0, -1);
+        else out += ' ';
+      }
+      else {
+        const gap = it.transform[4] - (prev.transform[4] + prev.width);
+        const em = Math.max(prev.height || 0, it.height || 0, 8);
+        if (gap > em * 0.12) out += ' ';
+      }
+    }
+    out += it.str;
+    if (it.hasEOL) out += ' ';
+    prev = it;
   }
   return out;
 }
@@ -369,23 +463,28 @@ async function importPDF(arrayBuffer, filename) {
   for (let p = 1; p <= pdf.numPages; p++) {
     const page = await pdf.getPage(p);
     const content = await page.getTextContent();
-    const pageText = content.items.map(it => it.str).join(' ');
+    const pageText = joinTextItems(content.items);
     for (const s of splitSentences(pageText)) sentences.push([s, p]);
     if (p % 10 === 0) toast(`Importing “${title}”… page ${p}/${pdf.numPages}`);
   }
 
-  // Cover thumbnail from page 1
+  // Cover thumbnail from page 1. Rendering can wedge on some devices, so it
+  // races a timeout — a missing cover must never block the import.
   let cover = null;
   try {
-    const page1 = await pdf.getPage(1);
-    const vp = page1.getViewport({ scale: 1 });
-    const scale = 320 / vp.width;
-    const viewport = page1.getViewport({ scale });
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.ceil(viewport.width);
-    canvas.height = Math.ceil(viewport.height);
-    await page1.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
-    cover = canvas.toDataURL('image/jpeg', 0.8);
+    cover = await Promise.race([
+      (async () => {
+        const page1 = await pdf.getPage(1);
+        const vp = page1.getViewport({ scale: 1 });
+        const viewport = page1.getViewport({ scale: 320 / vp.width });
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.ceil(viewport.width);
+        canvas.height = Math.ceil(viewport.height);
+        await page1.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+        return canvas.toDataURL('image/jpeg', 0.8);
+      })(),
+      new Promise(res => setTimeout(() => res(null), 10000))
+    ]);
   } catch (e) { /* fallback cover in UI */ }
 
   const book = {
@@ -398,6 +497,8 @@ async function importPDF(arrayBuffer, filename) {
     bookmarks: [],
     notes: [],
     highlights: {},
+    wordMarks: [],
+    splitVer: SPLIT_VER,
     addedAt: Date.now()
   };
   await dbPut(book);
@@ -440,7 +541,7 @@ function applyTheme(t) {
 }
 
 /* ================= Player state ================= */
-const RATES = [0.75, 1, 1.25, 1.5, 1.75, 2];
+const RATES = [0.75, 0.9, 1, 1.1, 1.25, 1.5, 2];
 const SLEEP_OPTS = [0, 15, 30, 45, 60]; // minutes, 0 = off
 
 const player = {
@@ -448,7 +549,7 @@ const player = {
   idx: 0,
   playing: false,
   session: 0,          // bumped on cancel so stale utterance callbacks are ignored
-  rate: parseFloat(localStorage.getItem('echo_rate') || '1'),
+  rate: parseFloat(localStorage.getItem('echo_rate') || '0.9'),
   voiceURI: localStorage.getItem('echo_voice') || '',
   sleepMin: 0,
   sleepTimer: null,
@@ -522,9 +623,9 @@ function shapeUtterance(u, text) {
    split-up long sentence, a longer breath after headings and page turns. */
 function gapAfter(cur, next) {
   const t = cur[0].trim();
-  let ms = /[.!?…]["')\]»]*$/.test(t) ? 320 : 130;
-  if (isHeading(t)) ms = 750;
-  if (next && next[1] !== cur[1]) ms = Math.max(ms, 650);
+  let ms = /[.!?…]["')\]»]*$/.test(t) ? 400 : 140;
+  if (isHeading(t)) ms = 800;
+  if (next && next[1] !== cur[1]) ms = Math.max(ms, 700);
   return ms / player.rate;
 }
 function speakNext() {
@@ -674,6 +775,8 @@ async function openBook(id) {
   book.bookmarks = book.bookmarks || [];
   book.notes = book.notes || [];
   book.highlights = book.highlights || {};
+  book.wordMarks = book.wordMarks || [];
+  if (migrateSplitting(book)) dbPut(book).catch(() => {});
   if (!book.sentences.length) {
     toast('This PDF has no readable text (probably scanned images), so it can\'t be played.', 5500);
     return;
@@ -754,7 +857,7 @@ function renderReaderPage(pageNum) {
     const hl = b.highlights[i] ? ' hl-' + b.highlights[i] : '';
     const bm = b.bookmarks.some(m => m.i === i) ? '<span class="mark-ind">🔖</span>' : '';
     const note = b.notes.some(n => n.i === i) ? '<sup class="mark-ind">📝</sup>' : '';
-    parts.push(`<span class="sent${hl}" data-i="${i}">${bm}${escapeHtml(s[0])}${note}</span> `);
+    parts.push(`<span class="sent${hl}" data-i="${i}">${bm}${sentenceInnerHtml(b, i)}${note}</span> `);
   });
   reader.innerHTML = parts.length ? parts.join('')
     : '<span class="no-text">No readable text on this page.</span>';
@@ -805,9 +908,10 @@ const ui = { sheetIdx: -1 };
 function markSummary(b) {
   const parts = [];
   if (b.bookmarks && b.bookmarks.length) parts.push('🔖 ' + b.bookmarks.length);
-  const hl = b.highlights ? Object.keys(b.highlights).length : 0;
+  const hl = (b.highlights ? Object.keys(b.highlights).length : 0) + (b.wordMarks ? b.wordMarks.length : 0);
   if (hl) parts.push('🖍 ' + hl);
-  if (b.notes && b.notes.length) parts.push('📝 ' + b.notes.length);
+  const notes = (b.notes ? b.notes.length : 0) + (b.wordMarks ? b.wordMarks.filter(w => w.note).length : 0);
+  if (notes) parts.push('📝 ' + notes);
   return parts.length ? '<br>' + parts.join(' · ') : '';
 }
 
@@ -892,6 +996,170 @@ function saveNoteFromModal() {
   if (text) toast('📝 Note saved to your notebook.');
 }
 
+/* ---- Word / phrase highlights (for vocabulary and concepts) ---- */
+function sentenceInnerHtml(b, i) {
+  const text = b.sentences[i][0];
+  const wms = (b.wordMarks || []).filter(w => w.i === i).sort((a, z) => a.start - z.start);
+  if (!wms.length) return escapeHtml(text);
+  let html = '', cur = 0;
+  for (const w of wms) {
+    const s = Math.max(cur, w.start), e = Math.min(text.length, w.end);
+    if (e <= s) continue;
+    html += escapeHtml(text.slice(cur, s));
+    html += `<mark class="wm hl-${w.color}" data-wm="${w.id}">${escapeHtml(text.slice(s, e))}` +
+            `${w.note ? '<sup class="mark-ind">📝</sup>' : ''}</mark>`;
+    cur = e;
+  }
+  return html + escapeHtml(text.slice(cur));
+}
+function curWm() {
+  return player.book ? player.book.wordMarks.find(x => x.id === ui.wmId) : null;
+}
+function addWordMark(i, start, end, color) {
+  const b = player.book;
+  const clash = b.wordMarks.find(w => w.i === i && start < w.end && end > w.start);
+  if (clash) { toast('That part is already highlighted — tap it to edit.'); hideMiniBar(); return null; }
+  const w = {
+    id: (crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random())),
+    i, start, end, color, note: ''
+  };
+  b.wordMarks.push(w);
+  persistBook();
+  refreshReader();
+  const sel = window.getSelection();
+  if (sel) sel.removeAllRanges();
+  hideMiniBar();
+  return w;
+}
+
+/* Selection mini-toolbar: select a word or phrase in the reader and a
+   floating bar offers highlight colors, a note, and a dictionary lookup. */
+function hideMiniBar() {
+  const mb = $('#mini-bar');
+  if (mb) mb.hidden = true;
+  ui.pendSel = null;
+}
+function textOffsetIn(root, container, offset) {
+  let total = 0, done = false;
+  (function walk(node) {
+    if (done) return;
+    if (node.nodeType === 1 && node.classList && node.classList.contains('mark-ind')) {
+      if (node === container || node.contains(container)) done = true;
+      return;
+    }
+    if (node === container) {
+      if (node.nodeType === 3) total += offset;
+      else for (let k = 0; k < offset && k < node.childNodes.length; k++) {
+        const ch = node.childNodes[k];
+        if (!(ch.nodeType === 1 && ch.classList && ch.classList.contains('mark-ind'))) total += ch.textContent.length;
+      }
+      done = true;
+      return;
+    }
+    if (node.nodeType === 3) { total += node.length; return; }
+    for (const c of node.childNodes) { walk(c); if (done) return; }
+  })(root);
+  return total;
+}
+function maybeShowMiniBar() {
+  const reader = $('#reader');
+  if (!player.book || !reader) return hideMiniBar();
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed || !sel.rangeCount) return hideMiniBar();
+  const range = sel.getRangeAt(0);
+  const node = range.commonAncestorContainer;
+  const el = node.nodeType === 1 ? node : node.parentElement;
+  const span = el && el.closest ? el.closest('.sent') : null;
+  if (!span || !reader.contains(span)) return hideMiniBar();
+  const i = parseInt(span.dataset.i, 10);
+  const full = player.book.sentences[i] ? player.book.sentences[i][0] : '';
+  let start = textOffsetIn(span, range.startContainer, range.startOffset);
+  let end = textOffsetIn(span, range.endContainer, range.endOffset);
+  if (end < start) [start, end] = [end, start];
+  start = Math.max(0, start); end = Math.min(full.length, end);
+  const picked = full.slice(start, end);
+  if (!picked.trim()) return hideMiniBar();
+  ui.pendSel = { i, start, end };
+  const single = /^\S+$/.test(picked.trim());
+  const mb = $('#mini-bar');
+  mb.innerHTML =
+    HL_COLORS.map(c => `<button class="color-dot dot-${c}" data-action="mb-hl" data-color="${c}" title="Highlight ${c}"></button>`).join('') +
+    `<button class="mb-act" data-action="mb-note" title="Highlight & add a note">📝</button>` +
+    (single ? `<button class="mb-act" data-action="mb-define" title="Define this word">📖</button>` : '');
+  mb.hidden = false;
+  const r = range.getBoundingClientRect();
+  const bw = mb.offsetWidth || 230;
+  mb.style.left = Math.max(8, Math.min(window.innerWidth - bw - 8, r.left + r.width / 2 - bw / 2)) + 'px';
+  mb.style.top = Math.max(8, r.top - 48) + 'px';
+}
+
+function openWordSheet(wmId) {
+  const b = player.book;
+  const w = b ? b.wordMarks.find(x => x.id === wmId) : null;
+  if (!w) return;
+  ui.wmId = wmId;
+  const phrase = b.sentences[w.i][0].slice(w.start, w.end);
+  const single = /^\S+$/.test(phrase.trim());
+  $('#overlays').innerHTML = `
+    <div class="backdrop" data-action="close-overlay"></div>
+    <div class="sheet">
+      <div class="sheet-snippet">“${escapeHtml(phrase)}”</div>
+      <div class="color-row">
+        <span class="color-label">Color:</span>
+        ${HL_COLORS.map(c => `<button class="color-dot dot-${c} ${w.color === c ? 'sel' : ''}" data-action="wm-color" data-color="${c}"></button>`).join('')}
+      </div>
+      ${single ? `<button class="sheet-btn" data-action="wm-define">📖&ensp;Define “${escapeHtml(phrase.trim())}”</button>` : ''}
+      <textarea class="wm-note" id="wm-note" placeholder="Add a note — why does this word or idea matter to you?">${escapeHtml(w.note || '')}</textarea>
+      <div class="modal-btns">
+        <button class="sheet-btn danger" data-action="wm-remove">Remove</button>
+        <button class="sheet-btn" data-action="close-overlay">Cancel</button>
+        <button class="sheet-btn primary" data-action="wm-save">Save</button>
+      </div>
+    </div>`;
+}
+
+async function openDefineCard(wmId) {
+  const b = player.book;
+  const w = b ? b.wordMarks.find(x => x.id === wmId) : null;
+  if (!w) return;
+  ui.wmId = wmId;
+  ui.defText = '';
+  const word = b.sentences[w.i][0].slice(w.start, w.end).replace(/^[^A-Za-z']+|[^A-Za-z']+$/g, '');
+  $('#overlays').innerHTML = `
+    <div class="backdrop" data-action="close-overlay"></div>
+    <div class="modal">
+      <h3>📖 ${escapeHtml(word)}</h3>
+      <div class="def-list" id="def-list">Looking it up…</div>
+      <div class="modal-btns">
+        <button class="sheet-btn" data-action="close-overlay">Close</button>
+        <button class="sheet-btn primary" id="def-save" data-action="def-save" hidden>Save to my note</button>
+      </div>
+    </div>`;
+  try {
+    const res = await fetch('https://api.dictionaryapi.dev/api/v2/entries/en/' + encodeURIComponent(word.toLowerCase()));
+    if (!res.ok) throw new Error('lookup failed');
+    const entry = (await res.json())[0];
+    const defs = [];
+    (entry.meanings || []).slice(0, 3).forEach(m => {
+      const d = m.definitions && m.definitions[0];
+      if (d) defs.push({ pos: m.partOfSpeech, def: d.definition, ex: d.example });
+    });
+    if (!defs.length) throw new Error('no definitions');
+    ui.defText = defs.map(d => `(${d.pos}) ${d.def}`).join('\n');
+    const list = $('#def-list');
+    if (!list) return; // user closed the card while we were fetching
+    list.innerHTML =
+      (entry.phonetic ? `<div class="def-phon">${escapeHtml(entry.phonetic)}</div>` : '') +
+      defs.map(d => `<div class="def-item"><span class="pos">${escapeHtml(d.pos)}</span>${escapeHtml(d.def)}` +
+        `${d.ex ? `<br><span class="def-phon">“${escapeHtml(d.ex)}”</span>` : ''}</div>`).join('');
+    const sv = $('#def-save');
+    if (sv) sv.hidden = false;
+  } catch (err) {
+    const list = $('#def-list');
+    if (list) list.innerHTML = '<div class="def-item">No definition found — you may be offline, or it may be a name or specialized term.</div>';
+  }
+}
+
 function openNotebook() {
   const b = player.book;
   if (!b) return;
@@ -899,20 +1167,27 @@ function openNotebook() {
   b.bookmarks.forEach(m => items.push({ kind: 'bookmark', icon: '🔖', label: 'Bookmark', i: m.i }));
   Object.entries(b.highlights).forEach(([i, c]) => items.push({ kind: 'highlight', icon: '🖍', label: 'Highlight', i: +i, color: c }));
   b.notes.forEach(n => items.push({ kind: 'note', icon: '📝', label: 'Note', i: n.i, text: n.text }));
+  (b.wordMarks || []).forEach(w => {
+    const s = b.sentences[w.i];
+    items.push({ kind: 'word', icon: '🖍', label: 'Word highlight', i: w.i, color: w.color, wmid: w.id,
+                 phrase: s ? s[0].slice(w.start, w.end) : '', text: w.note });
+  });
   items.sort((a, z) => a.i - z.i);
   const rows = items.map(it => {
     const s = b.sentences[it.i];
     if (!s) return '';
+    const delAttrs = it.wmid ? `data-wmid="${it.wmid}"` : `data-i="${it.i}"`;
     return `
       <div class="nb-item ${it.color ? 'hl-' + it.color : ''}" data-action="nb-jump" data-i="${it.i}">
         <div class="nb-head">
           <span>${it.icon} ${it.label} · p. ${s[1]}</span>
           <span class="nb-btns">
             ${it.kind === 'note' ? `<button data-action="nb-edit" data-i="${it.i}" title="Edit note">✏️</button>` : ''}
-            <button data-action="nb-del" data-kind="${it.kind}" data-i="${it.i}" title="Delete">✕</button>
+            ${it.kind === 'word' ? `<button data-action="nb-edit" data-wmid="${it.wmid}" title="Edit">✏️</button>` : ''}
+            <button data-action="nb-del" data-kind="${it.kind}" ${delAttrs} title="Delete">✕</button>
           </span>
         </div>
-        <div class="nb-snippet">“${snippetOf(s[0], 160)}”</div>
+        <div class="nb-snippet">“${snippetOf(it.kind === 'word' ? it.phrase : s[0], 160)}”</div>
         ${it.text ? `<div class="nb-note">${escapeHtml(it.text)}</div>` : ''}
       </div>`;
   }).join('');
@@ -926,10 +1201,19 @@ function openNotebook() {
 
 /* ================= Event wiring ================= */
 document.addEventListener('click', async e => {
+  const wmEl = e.target.closest('mark.wm');
+  if (wmEl) {
+    const sel = window.getSelection();
+    if (sel && !sel.isCollapsed) return; // finishing a text selection, not a tap
+    openWordSheet(wmEl.dataset.wm);
+    return;
+  }
   const target = e.target.closest('[data-action], .sent');
   if (!target) return;
 
   if (target.classList.contains('sent')) {
+    const sel = window.getSelection();
+    if (sel && !sel.isCollapsed) return; // finishing a text selection, not a tap
     openActionSheet(parseInt(target.dataset.i, 10));
     return;
   }
@@ -982,17 +1266,61 @@ document.addEventListener('click', async e => {
     toast('Note deleted.');
   }
   else if (action === 'nb-jump') { const i = +target.dataset.i; closeOverlays(); jumpTo(i); }
-  else if (action === 'nb-edit') openNoteModal(+target.dataset.i);
+  else if (action === 'nb-edit') {
+    if (target.dataset.wmid) openWordSheet(target.dataset.wmid);
+    else openNoteModal(+target.dataset.i);
+  }
   else if (action === 'nb-del') {
-    const i = +target.dataset.i, kind = target.dataset.kind, b = player.book;
-    if (kind === 'bookmark') b.bookmarks = b.bookmarks.filter(m => m.i !== i);
-    else if (kind === 'highlight') delete b.highlights[i];
-    else b.notes = b.notes.filter(n => n.i !== i);
+    const kind = target.dataset.kind, b = player.book;
+    if (kind === 'bookmark') b.bookmarks = b.bookmarks.filter(m => m.i !== +target.dataset.i);
+    else if (kind === 'highlight') delete b.highlights[+target.dataset.i];
+    else if (kind === 'word') b.wordMarks = b.wordMarks.filter(w => w.id !== target.dataset.wmid);
+    else b.notes = b.notes.filter(n => n.i !== +target.dataset.i);
     persistBook();
     refreshReader();
     openNotebook();
   }
+  else if (action === 'mb-hl') {
+    const p = ui.pendSel;
+    if (p) addWordMark(p.i, p.start, p.end, target.dataset.color);
+  }
+  else if (action === 'mb-note') {
+    const p = ui.pendSel;
+    const w = p && addWordMark(p.i, p.start, p.end, 'yellow');
+    if (w) openWordSheet(w.id);
+  }
+  else if (action === 'mb-define') {
+    const p = ui.pendSel;
+    const w = p && addWordMark(p.i, p.start, p.end, 'yellow');
+    if (w) openDefineCard(w.id);
+  }
+  else if (action === 'wm-color') {
+    const w = curWm();
+    if (w) { w.color = target.dataset.color; persistBook(); refreshReader(); openWordSheet(w.id); }
+  }
+  else if (action === 'wm-save') {
+    const w = curWm();
+    if (w) { w.note = $('#wm-note').value.trim(); persistBook(); closeOverlays(); refreshReader(); toast('Saved to your notebook.'); }
+  }
+  else if (action === 'wm-remove') {
+    player.book.wordMarks = player.book.wordMarks.filter(x => x.id !== ui.wmId);
+    persistBook(); closeOverlays(); refreshReader(); toast('Highlight removed.');
+  }
+  else if (action === 'wm-define') openDefineCard(ui.wmId);
+  else if (action === 'def-save') {
+    const w = curWm();
+    if (w && ui.defText) {
+      w.note = (w.note ? w.note + '\n' : '') + '📖 ' + ui.defText;
+      persistBook(); closeOverlays(); refreshReader(); toast('📖 Definition saved to your note.');
+    }
+  }
 }, true);
+
+let _selTimer;
+document.addEventListener('selectionchange', () => {
+  clearTimeout(_selTimer);
+  _selTimer = setTimeout(maybeShowMiniBar, 300);
+});
 
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeOverlays(); });
 
@@ -1002,6 +1330,8 @@ $('#file-input').addEventListener('change', e => {
 });
 $('#theme-btn').addEventListener('click', () =>
   applyTheme(document.body.dataset.theme === 'dark' ? 'light' : 'dark'));
+// Clicking the mini-toolbar must not clear the text selection it acts on.
+$('#mini-bar').addEventListener('mousedown', e => e.preventDefault());
 
 // Drag & drop import
 window.addEventListener('dragover', e => {
@@ -1021,7 +1351,7 @@ window.addEventListener('drop', e => {
 (function init() {
   const saved = localStorage.getItem('echo_theme');
   applyTheme(saved || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'));
-  if (!RATES.includes(player.rate)) player.rate = 1;
+  if (!RATES.includes(player.rate)) player.rate = 0.9;
   if (!('speechSynthesis' in window)) {
     $('#view').innerHTML = `<div class="empty-state"><div class="big">😕</div>
       <h2>Speech isn't supported here</h2>
