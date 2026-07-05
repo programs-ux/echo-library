@@ -210,6 +210,52 @@
   .sbook:last-child { border-bottom: none; }
   .sbook-min { color: var(--text-dim); white-space: nowrap; flex-shrink: 0; }
 
+  /* ---------- Studio ---------- */
+  .studio-sub { color: var(--text-dim); line-height: 1.6; margin-bottom: 20px; max-width: 640px; }
+  .studio-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 16px; }
+  .studio-card {
+    background: var(--bg-raised); border: 1px solid var(--border); border-radius: 18px;
+    padding: 24px; cursor: pointer; box-shadow: var(--shadow); transition: transform .15s;
+  }
+  .studio-card:hover { transform: translateY(-3px); }
+  .studio-icon { font-size: 38px; margin-bottom: 12px; }
+  .studio-card h3 { font-size: 18px; margin-bottom: 8px; }
+  .studio-card p { font-size: 14px; color: var(--text-dim); line-height: 1.55; margin-bottom: 14px; }
+  .studio-go { color: var(--accent); font-weight: 600; font-size: 14px; }
+  .pod-hosts { display: flex; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
+  .pod-chip { font-size: 12.5px; font-weight: 600; border-radius: 999px; padding: 6px 14px; }
+  .pod-chip.host-a, .pod-line.host-a .pod-speaker { background: var(--accent-soft); color: var(--accent); }
+  .pod-chip.host-b, .pod-line.host-b .pod-speaker { background: var(--hl-blue); color: var(--text); }
+  .pod-transcript {
+    background: var(--bg-raised); border: 1px solid var(--border); border-radius: 18px;
+    padding: 18px; max-height: 55vh; overflow-y: auto; box-shadow: var(--shadow);
+    display: flex; flex-direction: column; gap: 10px; margin-bottom: 110px;
+  }
+  .pod-line { font-size: 15px; line-height: 1.6; padding: 8px 12px; border-radius: 12px; cursor: pointer; }
+  .pod-line .pod-speaker { font-size: 11.5px; font-weight: 700; border-radius: 6px; padding: 2px 8px; margin-right: 8px; }
+  .pod-line.active { background: var(--highlight); box-shadow: inset 3px 0 0 var(--accent); }
+  .pod-bar {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 100;
+    background: var(--bg-raised); border-top: 1px solid var(--border);
+    padding: 12px 18px calc(14px + env(safe-area-inset-bottom));
+    display: flex; align-items: center; justify-content: center; gap: 18px;
+  }
+  #pod-progress, .pod-spacer { width: 70px; font-size: 12.5px; color: var(--text-dim); }
+  .slide-stage {
+    background: #f4f2ee; color: #1d1f27; border-radius: 18px; border: 1px solid var(--border);
+    aspect-ratio: 16 / 9; padding: 5% 7%; box-shadow: var(--shadow); overflow: hidden;
+    display: flex; flex-direction: column; justify-content: center; margin-bottom: 14px;
+  }
+  .slide-stage h1 { font-size: clamp(22px, 4.5vw, 44px); margin-bottom: 10px; }
+  .slide-stage h2 { font-size: clamp(18px, 3vw, 30px); color: #b05e10; margin-bottom: 16px; }
+  .slide-stage ul { font-size: clamp(12px, 1.7vw, 17px); line-height: 1.65; padding-left: 24px; }
+  .slide-stage li { margin-bottom: 8px; }
+  .slide-kicker { color: #e8871e; font-weight: 700; letter-spacing: 1px; margin-bottom: 14px; font-size: 13px; }
+  .slide-stage p { color: #6b6e7b; }
+  .slide-page { margin-top: auto; color: #6b6e7b; font-size: 12px; }
+  .slide-bar { display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap; }
+  #slide-counter { font-size: 13px; color: var(--text-dim); min-width: 52px; text-align: center; }
+
   /* ---------- Overlays: action sheet, note modal, notebook ---------- */
   .backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, .45); z-index: 150; }
   .sheet {
@@ -602,11 +648,11 @@ function statBook(b) {
   sb.title = b.title;
   return sb;
 }
-function addListenTime(sec, words) {
-  if (!player.book || !(sec > 0) || sec > 120) return;
+function addListenTime(sec, words, book = player.book) {
+  if (!book || !(sec > 0) || sec > 120) return;
   const k = dayKey(new Date());
   stats.days[k] = (stats.days[k] || 0) + sec;
-  statBook(player.book).sec += sec;
+  statBook(book).sec += sec;
   stats.words += words;
   saveStats();
 }
@@ -651,14 +697,14 @@ async function keepAwake() {
 function releaseAwake() {
   try { if (player.wl) { player.wl.release(); player.wl = null; } } catch (e) {}
 }
-function setMediaSession(state) {
+function setMediaSession(state, book = player.book, artist = 'Echo Library') {
   if (!('mediaSession' in navigator)) return;
   try {
-    if (player.book) {
+    if (book) {
       navigator.mediaSession.metadata = new MediaMetadata({
-        title: player.book.title,
-        artist: 'Echo Library',
-        artwork: player.book.cover ? [{ src: player.book.cover, sizes: '320x427', type: 'image/jpeg' }] : []
+        title: book.title,
+        artist,
+        artwork: book.cover ? [{ src: book.cover, sizes: '320x427', type: 'image/jpeg' }] : []
       });
     }
     navigator.mediaSession.playbackState = state;
@@ -975,6 +1021,350 @@ async function loadDiscover(books) {
   } catch (e) { /* offline — quietly skip discovery */ }
 }
 
+/* ================= Studio: podcasts & presentations ================= */
+/* No AI service involved: key sentences are ranked by word-frequency scoring
+   (classic extractive summarization), then arranged into a two-host podcast
+   script or a slide deck. Free, offline, private. */
+const studio = {
+  book: null, mode: null,
+  lines: [], li: 0, playing: false, session: 0, hosts: [null, null],
+  slides: [], si: 0
+};
+
+const SUMM_STOP = new Set(('the and for with your from that this these those what when where which while have has had been ' +
+  'were was are is not but they them their there here then than into over under also just only very more most much many ' +
+  'some such each other another because about after before between through during against himself herself itself would ' +
+  'could should will shall might must does did doing done being said says upon within without among every anything ' +
+  'something nothing everything someone anyone everyone chapter part section').split(' '));
+
+function summWords(text) {
+  return text.toLowerCase().split(/[^a-z0-9']+/).filter(w => w.length > 3 && !SUMM_STOP.has(w));
+}
+
+/* Split the book into segments and pick the highest-scoring sentences of each,
+   so the summary follows the arc of the book instead of clustering. */
+function keyBeats(book, maxSegments, perSegment) {
+  const sents = book.sentences;
+  const freq = {};
+  sents.forEach(s => summWords(s[0]).forEach(w => { freq[w] = (freq[w] || 0) + 1; }));
+  const score = text => {
+    const ws = summWords(text);
+    if (!ws.length) return 0;
+    let sc = ws.reduce((a, w) => a + (freq[w] || 0), 0) / Math.sqrt(ws.length + 3);
+    if (text.length < 40 || text.length > 320) sc *= 0.4;
+    return sc;
+  };
+  const nSeg = Math.max(1, Math.min(maxSegments, Math.ceil(sents.length / 6)));
+  const segSize = Math.ceil(sents.length / nSeg);
+  const segments = [];
+  for (let i = 0; i < nSeg; i++) {
+    const start = i * segSize, end = Math.min(sents.length, start + segSize);
+    let heading = null;
+    const scored = [];
+    for (let j = start; j < end; j++) {
+      const t = sents[j][0];
+      if (isHeading(t)) { if (!heading) heading = t.replace(/[.:]\s*$/, ''); continue; }
+      scored.push({ j, t, sc: score(t) });
+    }
+    scored.sort((a, z) => z.sc - a.sc);
+    const picks = scored.slice(0, perSegment).sort((a, z) => a.j - z.j).map(p => p.t);
+    if (picks.length) segments.push({ heading, page: sents[start][1], picks });
+  }
+  return segments;
+}
+
+/* ---- Podcast ---- */
+function buildPodcastScript(book) {
+  const segs = keyBeats(book, 6, 2);
+  const A = 0, B = 1;
+  const QUESTIONS = [
+    'So set the scene for us — where does this begin?',
+    'Interesting. What stood out to you next?',
+    'Okay, so where does it go from there?',
+    'That raises a good question. What else did you find?',
+    'Hm. And after that?',
+    'Alright — bring us home. What happens toward the end?'
+  ];
+  const REACTIONS = ['Right.', 'Exactly.', "That's a great point.", 'I noticed that too.', 'Fascinating.'];
+  const lines = [];
+  lines.push({ s: A, t: "Welcome back to Echo Studio! I'm Maya, and as always I'm joined by Leo." });
+  lines.push({ s: B, t: `Great to be here. Today we're diving into “${book.title}” — and there's a lot to unpack.` });
+  lines.push({ s: A, t: "Let's get right into it." });
+  segs.forEach((seg, i) => {
+    const q = QUESTIONS[i % QUESTIONS.length];
+    lines.push({ s: A, t: seg.heading ? `${q} I see we're getting into “${seg.heading}”.` : q });
+    seg.picks.forEach((p, k) => {
+      if (k === 0) lines.push({ s: B, t: `Well, the text puts it like this: “${p}”` });
+      else {
+        lines.push({ s: A, t: REACTIONS[(i + k) % REACTIONS.length] });
+        lines.push({ s: B, t: `And it goes on: “${p}”` });
+      }
+    });
+  });
+  lines.push({ s: A, t: 'Wow. Okay — we have to leave it there for today.' });
+  lines.push({ s: B, t: `If this conversation sparked something, go listen to the full text of “${book.title}” — there's so much more in there.` });
+  lines.push({ s: A, t: 'Thanks for listening to Echo Studio. Until next time!' });
+  return lines;
+}
+
+function pickHostVoices() {
+  const ranked = rankedVoices();
+  const F = /\b(samantha|ava|zoe|allison|susan|karen|moira|kate|serena|nicky|noelle|joelle|victoria|fiona|tessa|martha|catherine|female)\b/i;
+  const M = /\b(daniel|alex|evan|tom|aaron|nathan|oliver|lee|rishi|arthur|gordon|jamie|matilda|male)\b/i;
+  const a = ranked.find(v => F.test(v.name)) || ranked[0] || null;
+  const b = ranked.find(v => v !== a && M.test(v.name)) || ranked.find(v => v !== a) || a;
+  return [a, b];
+}
+
+function studioStopSpeech() {
+  studio.playing = false;
+  studio.session++;
+  speechSynthesis.cancel();
+  if (_silence) _silence.pause();
+  releaseAwake();
+  setMediaSession('none');
+}
+function studioReset() {
+  if (studio.mode) studioStopSpeech();
+  studio.mode = null;
+  studio.book = null;
+}
+
+function studioSpeakNext() {
+  if (!studio.playing) return;
+  const line = studio.lines[studio.li];
+  if (!line) {
+    studio.playing = false;
+    if (_silence) _silence.pause();
+    releaseAwake();
+    setMediaSession('paused', studio.book, 'Echo Studio podcast');
+    updatePodcastUI();
+    toast("🎙️ That's the end of the episode!");
+    return;
+  }
+  const mySession = studio.session;
+  const u = new SpeechSynthesisUtterance(line.t);
+  u.rate = player.rate;
+  u.pitch = line.s === 0 ? 1.06 : 0.94; // two distinct host registers
+  const v = studio.hosts[line.s];
+  if (v) u.voice = v;
+  const t0 = Date.now();
+  u.onend = () => {
+    if (mySession !== studio.session || !studio.playing) return;
+    addListenTime((Date.now() - t0) / 1000, line.t.split(/\s+/).length, studio.book);
+    const speakerChanged = studio.lines[studio.li + 1] && studio.lines[studio.li + 1].s !== line.s;
+    studio.li++;
+    updatePodcastUI();
+    setTimeout(() => {
+      if (mySession === studio.session && studio.playing) studioSpeakNext();
+    }, (speakerChanged ? 500 : 320) / player.rate);
+  };
+  u.onerror = e => {
+    if (mySession !== studio.session || !studio.playing) return;
+    if (e.error === 'interrupted' || e.error === 'canceled') return;
+    studio.li++;
+    studioSpeakNext();
+  };
+  speechSynthesis.speak(u);
+}
+function podcastPlay() {
+  if (studio.li >= studio.lines.length) studio.li = 0;
+  studio.playing = true;
+  studio.session++;
+  speechSynthesis.cancel();
+  silence().play().catch(() => {});
+  keepAwake();
+  setMediaSession('playing', studio.book, 'Echo Studio podcast');
+  studioSpeakNext();
+  updatePodcastUI();
+}
+function podcastPause() {
+  studioStopSpeech();
+  setMediaSession('paused', studio.book, 'Echo Studio podcast');
+  updatePodcastUI();
+}
+function podcastJump(i) {
+  const was = studio.playing;
+  studioStopSpeech();
+  studio.li = Math.max(0, Math.min(i, studio.lines.length - 1));
+  if (was) podcastPlay(); else updatePodcastUI();
+}
+function updatePodcastUI() {
+  const btn = $('#pod-play');
+  if (!btn) return;
+  btn.textContent = studio.playing ? '⏸' : '▶';
+  document.querySelectorAll('.pod-line.active').forEach(el => el.classList.remove('active'));
+  const cur = document.querySelector(`.pod-line[data-i="${studio.li}"]`);
+  if (cur) {
+    cur.classList.add('active');
+    if (studio.playing) cur.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }
+  const lbl = $('#pod-progress');
+  if (lbl) lbl.textContent = `${Math.min(studio.li + 1, studio.lines.length)} / ${studio.lines.length}`;
+}
+
+/* ---- Slides ---- */
+function buildSlides(book) {
+  const segs = keyBeats(book, 7, 4);
+  const slides = [{ type: 'title', title: book.title, sub: `An Echo Studio presentation · ${book.numPages} pages` }];
+  segs.forEach((seg, i) => slides.push({
+    type: 'content',
+    title: seg.heading || `Part ${i + 1}`,
+    bullets: seg.picks,
+    page: seg.page
+  }));
+  const takeaways = segs.map(s => s.picks[0]).filter(Boolean).slice(0, 4);
+  if (takeaways.length) slides.push({ type: 'end', title: 'Key takeaways', bullets: takeaways });
+  return slides;
+}
+function slideInnerHtml(sl) {
+  if (sl.type === 'title') {
+    return `<div class="slide-title-wrap"><div class="slide-kicker">🎙️ Echo Studio</div>
+      <h1>${escapeHtml(sl.title)}</h1><p>${escapeHtml(sl.sub)}</p></div>`;
+  }
+  return `<h2>${escapeHtml(sl.title)}</h2>
+    <ul>${sl.bullets.map(b => `<li>${escapeHtml(b)}</li>`).join('')}</ul>
+    ${sl.page ? `<div class="slide-page">from page ${sl.page}</div>` : ''}`;
+}
+function showSlide(i) {
+  studio.si = Math.max(0, Math.min(i, studio.slides.length - 1));
+  const stage = $('#slide-stage');
+  if (!stage) return;
+  stage.innerHTML = slideInnerHtml(studio.slides[studio.si]);
+  const lbl = $('#slide-counter');
+  if (lbl) lbl.textContent = `${studio.si + 1} / ${studio.slides.length}`;
+}
+function narrateSlide() {
+  const sl = studio.slides[studio.si];
+  if (!sl) return;
+  studio.session++;
+  speechSynthesis.cancel();
+  const text = [sl.title, ...(sl.bullets || []), sl.sub || ''].filter(Boolean).join('. ');
+  const u = new SpeechSynthesisUtterance(text);
+  u.rate = player.rate;
+  const v = currentVoice();
+  if (v) u.voice = v;
+  speechSynthesis.speak(u);
+}
+function downloadSlides() {
+  const b = studio.book;
+  const slidesHtml = studio.slides.map((sl, i) =>
+    `<section class="slide${i === 0 ? ' current' : ''}">${slideInnerHtml(sl)}</section>`).join('\n');
+  const doc = `<!DOCTYPE html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escapeHtml(b.title)} — slides</title>
+<style>
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #12141d; }
+  .slide { display: none; box-sizing: border-box; width: 100vw; height: 100vh; padding: 8vh 10vw;
+    background: #f4f2ee; color: #1d1f27; flex-direction: column; justify-content: center; }
+  .slide.current { display: flex; }
+  h1 { font-size: 3.2em; margin: 0 0 12px; } h2 { font-size: 2.1em; margin: 0 0 24px; color: #b05e10; }
+  ul { font-size: 1.25em; line-height: 1.7; } li { margin-bottom: 14px; }
+  .slide-kicker { color: #e8871e; font-weight: 700; letter-spacing: 1px; margin-bottom: 18px; }
+  .slide-page { margin-top: auto; color: #6b6e7b; font-size: .85em; }
+  .hint { position: fixed; bottom: 14px; right: 18px; color: #9aa0b0; font-size: 13px; font-family: sans-serif; }
+  @media print { .slide { display: flex; page-break-after: always; height: auto; min-height: 90vh; } .hint { display: none; } }
+</style></head><body>
+${slidesHtml}
+<div class="hint">← → arrow keys or click to advance · print to save as PDF</div>
+<script>
+  var i = 0, s = document.querySelectorAll('.slide');
+  function go(n) { s[i].classList.remove('current'); i = Math.max(0, Math.min(n, s.length - 1)); s[i].classList.add('current'); }
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'ArrowRight' || e.key === ' ') go(i + 1);
+    if (e.key === 'ArrowLeft') go(i - 1);
+  });
+  document.addEventListener('click', function () { go(i + 1); });
+<\/script></body></html>`;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([doc], { type: 'text/html' }));
+  a.download = b.title.replace(/[^\w\s-]/g, '').trim().slice(0, 60) + ' — slides.html';
+  a.click();
+  toast('📽️ Slides downloaded — open the file to present, or print it to save as PDF.');
+}
+
+/* ---- Studio views ---- */
+function openStudio() {
+  if (!player.book) return;
+  const b = player.book;
+  stopPlaybackAndLeave();
+  studio.book = b;
+  renderStudioHome();
+}
+function renderStudioHome() {
+  studio.mode = null;
+  studioStopSpeech();
+  const b = studio.book;
+  $('#view').innerHTML = `
+    <button class="back-btn" data-action="studio-back-book">‹ Back to the book</button>
+    <h1 class="stats-h1">🎙️ Studio</h1>
+    <p class="studio-sub">Turn “${escapeHtml(b.title)}” into something new. Everything is created right here on your
+    device from the book's own words — nothing is uploaded anywhere.</p>
+    <div class="studio-cards">
+      <div class="studio-card" data-action="studio-podcast">
+        <div class="studio-icon">🎧</div>
+        <h3>Podcast episode</h3>
+        <p>Two hosts, Maya and Leo, talk through the key ideas of the book — like your own private radio show.</p>
+        <span class="studio-go">Create episode ›</span>
+      </div>
+      <div class="studio-card" data-action="studio-slides">
+        <div class="studio-icon">📽️</div>
+        <h3>Presentation</h3>
+        <p>A ready-to-present slide deck of the main points — view it here, or download it to share and present anywhere.</p>
+        <span class="studio-go">Create slides ›</span>
+      </div>
+    </div>`;
+}
+function renderPodcast() {
+  studio.mode = 'podcast';
+  studio.lines = buildPodcastScript(studio.book);
+  studio.li = 0;
+  studio.playing = false;
+  studio.session++;
+  studio.hosts = pickHostVoices();
+  const hostName = i => studio.hosts[i] ? studio.hosts[i].name : 'Default';
+  $('#view').innerHTML = `
+    <button class="back-btn" data-action="studio-home">‹ Studio</button>
+    <h1 class="stats-h1">🎧 ${escapeHtml(snippetOf(studio.book.title, 46))} — the episode</h1>
+    <div class="pod-hosts">
+      <span class="pod-chip host-a">Maya · ${escapeHtml(hostName(0))}</span>
+      <span class="pod-chip host-b">Leo · ${escapeHtml(hostName(1))}</span>
+    </div>
+    <div class="pod-transcript" id="pod-transcript">
+      ${studio.lines.map((l, i) => `
+        <div class="pod-line ${l.s === 0 ? 'host-a' : 'host-b'}" data-i="${i}">
+          <span class="pod-speaker">${l.s === 0 ? 'Maya' : 'Leo'}</span>${escapeHtml(l.t)}
+        </div>`).join('')}
+    </div>
+    <div class="pod-bar">
+      <span id="pod-progress"></span>
+      <button class="ctl" data-action="pod-prev" title="Previous line">⏮</button>
+      <button class="ctl ctl-play" id="pod-play" data-action="pod-toggle" title="Play / pause">▶</button>
+      <button class="ctl" data-action="pod-next" title="Next line">⏭</button>
+      <span class="pod-spacer"></span>
+    </div>`;
+  updatePodcastUI();
+}
+function renderSlidesView() {
+  studio.mode = 'slides';
+  studioStopSpeech();
+  studio.slides = buildSlides(studio.book);
+  $('#view').innerHTML = `
+    <button class="back-btn" data-action="studio-home">‹ Studio</button>
+    <h1 class="stats-h1">📽️ ${escapeHtml(snippetOf(studio.book.title, 46))} — the deck</h1>
+    <div class="slide-stage" id="slide-stage"></div>
+    <div class="slide-bar">
+      <button class="sheet-btn" data-action="slide-prev">‹ Prev</button>
+      <span id="slide-counter"></span>
+      <button class="sheet-btn" data-action="slide-next">Next ›</button>
+      <button class="sheet-btn" data-action="slide-narrate" title="Read this slide aloud">🔊 Narrate</button>
+      <button class="sheet-btn primary" data-action="slide-download">⬇ Download deck</button>
+    </div>
+    <p class="disc-note">Tip: the downloaded file opens full-screen in any browser — use arrow keys to present,
+    or print it to save as a PDF.</p>`;
+  showSlide(0);
+}
+
 /* ================= Views ================= */
 async function renderLibrary() {
   stopSpeechIfLeavingPlayer();
@@ -1075,6 +1465,7 @@ function renderPlayer() {
         <div class="player-top-btns">
           <button class="icon-btn" id="bm-btn" data-action="bookmark-current" title="Bookmark this passage">🔖</button>
           <button class="icon-btn" data-action="notebook" title="Your bookmarks, highlights & notes">📓</button>
+          <button class="icon-btn" data-action="studio" title="Studio: create a podcast or slides from this book">🎙️</button>
         </div>
       </div>
       <div class="page-nav">
@@ -1167,6 +1558,7 @@ function updatePlayerUI() {
 
 function stopSpeechIfLeavingPlayer() {
   if (player.book) stopPlaybackAndLeave();
+  if (studio.mode || studio.book) studioReset();
 }
 
 /* ============ Bookmarks, highlights & notes ============ */
@@ -1485,6 +1877,10 @@ document.addEventListener('click', async e => {
     openActionSheet(parseInt(target.dataset.i, 10));
     return;
   }
+  if (target.classList.contains('pod-line')) {
+    podcastJump(parseInt(target.dataset.i, 10));
+    return;
+  }
   const action = target.dataset.action;
   if (action === 'add') $('#file-input').click();
   else if (action === 'open') openBook(target.dataset.id);
@@ -1533,6 +1929,18 @@ document.addEventListener('click', async e => {
     refreshReader();
     toast('Note deleted.');
   }
+  else if (action === 'studio') openStudio();
+  else if (action === 'studio-home') renderStudioHome();
+  else if (action === 'studio-podcast') renderPodcast();
+  else if (action === 'studio-slides') renderSlidesView();
+  else if (action === 'studio-back-book') { const id = studio.book.id; studioReset(); openBook(id); }
+  else if (action === 'pod-toggle') { studio.playing ? podcastPause() : podcastPlay(); }
+  else if (action === 'pod-prev') podcastJump(studio.li - 1);
+  else if (action === 'pod-next') podcastJump(studio.li + 1);
+  else if (action === 'slide-prev') showSlide(studio.si - 1);
+  else if (action === 'slide-next') showSlide(studio.si + 1);
+  else if (action === 'slide-narrate') narrateSlide();
+  else if (action === 'slide-download') downloadSlides();
   else if (action === 'nb-jump') { const i = +target.dataset.i; closeOverlays(); jumpTo(i); }
   else if (action === 'nb-edit') {
     if (target.dataset.wmid) openWordSheet(target.dataset.wmid);
@@ -1590,7 +1998,13 @@ document.addEventListener('selectionchange', () => {
   _selTimer = setTimeout(maybeShowMiniBar, 300);
 });
 
-document.addEventListener('keydown', e => { if (e.key === 'Escape') closeOverlays(); });
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') closeOverlays();
+  if (studio.mode === 'slides' && !$('#overlays').innerHTML) {
+    if (e.key === 'ArrowRight' || e.key === ' ') { e.preventDefault(); showSlide(studio.si + 1); }
+    if (e.key === 'ArrowLeft') { e.preventDefault(); showSlide(studio.si - 1); }
+  }
+});
 
 $('#file-input').addEventListener('change', e => {
   handleFiles(e.target.files);
