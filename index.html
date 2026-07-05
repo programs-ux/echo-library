@@ -165,6 +165,51 @@
   .def-item .pos { color: var(--accent); font-weight: 600; font-style: italic; margin-right: 6px; }
   .def-phon { color: var(--text-dim); font-size: 13px; }
 
+  /* ---------- For you & discover ---------- */
+  .sec-title { font-size: 19px; margin: 28px 0 12px; }
+  .rec-list { display: flex; flex-direction: column; gap: 10px; }
+  .rec-row {
+    display: flex; align-items: center; gap: 12px; background: var(--bg-raised);
+    border: 1px solid var(--border); border-radius: 14px; padding: 10px 14px;
+    cursor: pointer; box-shadow: var(--shadow);
+  }
+  .rec-row img, .rec-fallback {
+    width: 42px; height: 56px; border-radius: 6px; object-fit: cover; flex-shrink: 0;
+    background: linear-gradient(160deg, var(--accent), #b05e10);
+  }
+  .rec-info { flex: 1; min-width: 0; }
+  .rec-title { font-weight: 600; font-size: 14.5px; }
+  .rec-reason { font-size: 12.5px; color: var(--text-dim); margin-top: 2px; }
+  .rec-go { color: var(--accent); font-size: 18px; }
+  .disc-row { display: flex; gap: 12px; overflow-x: auto; padding-bottom: 8px; -webkit-overflow-scrolling: touch; }
+  .disc-card {
+    flex: 0 0 132px; background: var(--bg-raised); border: 1px solid var(--border);
+    border-radius: 12px; padding: 10px; text-decoration: none; color: var(--text);
+  }
+  .disc-card img, .disc-noimg { width: 100%; height: 150px; object-fit: cover; border-radius: 8px; background: var(--bg-sunken); display: block; }
+  .disc-noimg { display: grid; place-items: center; font-size: 34px; }
+  .disc-title { font-size: 12.5px; font-weight: 600; margin-top: 8px; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .disc-auth { font-size: 11.5px; color: var(--text-dim); margin-top: 2px; }
+  .disc-note { font-size: 12px; color: var(--text-dim); margin-top: 6px; }
+
+  /* ---------- Stats ---------- */
+  .stats-h1 { font-size: 26px; margin: 6px 0 18px; }
+  .stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin-bottom: 18px; }
+  .stat-card { background: var(--bg-raised); border: 1px solid var(--border); border-radius: 16px; padding: 16px; box-shadow: var(--shadow); }
+  .stat-num { font-size: 25px; font-weight: 700; color: var(--accent); }
+  .stat-lbl { font-size: 12.5px; color: var(--text-dim); margin-top: 4px; }
+  .bars {
+    display: flex; align-items: flex-end; gap: 8px; height: 110px;
+    background: var(--bg-raised); border: 1px solid var(--border); border-radius: 16px;
+    padding: 14px; margin-bottom: 18px; box-shadow: var(--shadow);
+  }
+  .bar-wrap { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 6px; height: 100%; justify-content: flex-end; }
+  .bar { width: 100%; max-width: 34px; background: var(--accent); border-radius: 6px 6px 0 0; }
+  .bar-lbl { font-size: 10.5px; color: var(--text-dim); }
+  .sbook { display: flex; justify-content: space-between; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--border); font-size: 14px; }
+  .sbook:last-child { border-bottom: none; }
+  .sbook-min { color: var(--text-dim); white-space: nowrap; flex-shrink: 0; }
+
   /* ---------- Overlays: action sheet, note modal, notebook ---------- */
   .backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, .45); z-index: 150; }
   .sheet {
@@ -262,6 +307,7 @@
 <header>
   <div class="brand"><span class="brand-mark">🎧</span> Echo Library</div>
   <div class="header-actions">
+    <button class="icon-btn" id="stats-btn" title="Your listening stats">📊</button>
     <button class="icon-btn" id="theme-btn" title="Toggle light / dark mode">🌙</button>
   </div>
 </header>
@@ -540,6 +586,88 @@ function applyTheme(t) {
   if (m) m.content = t === 'dark' ? '#12141d' : '#f4f2ee';
 }
 
+/* ================= Listening stats ================= */
+const stats = (() => {
+  try { return JSON.parse(localStorage.getItem('echo_stats')) || {}; } catch (e) { return {}; }
+})();
+stats.days = stats.days || {};
+stats.books = stats.books || {};
+stats.words = stats.words || 0;
+function saveStats() { localStorage.setItem('echo_stats', JSON.stringify(stats)); }
+function dayKey(d) {
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+function statBook(b) {
+  const sb = stats.books[b.id] = stats.books[b.id] || { sec: 0, title: b.title, done: false };
+  sb.title = b.title;
+  return sb;
+}
+function addListenTime(sec, words) {
+  if (!player.book || !(sec > 0) || sec > 120) return;
+  const k = dayKey(new Date());
+  stats.days[k] = (stats.days[k] || 0) + sec;
+  statBook(player.book).sec += sec;
+  stats.words += words;
+  saveStats();
+}
+function calcStreak() {
+  const d = new Date();
+  if (!((stats.days[dayKey(d)] || 0) > 0)) d.setDate(d.getDate() - 1); // today hasn't started yet
+  let n = 0;
+  while ((stats.days[dayKey(d)] || 0) > 0) { n++; d.setDate(d.getDate() - 1); }
+  return n;
+}
+function fmtMin(sec) {
+  const m = Math.round(sec / 60);
+  if (m < 60) return m + ' min';
+  return Math.floor(m / 60) + 'h ' + (m % 60) + 'm';
+}
+
+/* ================= Background & lock-screen playback ================= */
+/* speechSynthesis alone is not "media", so phones suspend it in the
+   background. A silent looping track keeps the audio session alive (and on
+   Android keeps narration running with the screen off), powers lock-screen
+   media controls, and a wake lock stops the phone from sleeping mid-book. */
+let _silence = null;
+function silence() {
+  if (_silence) return _silence;
+  const rate = 8000, n = rate * 10;
+  const buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+  const ws = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  ws(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); ws(8, 'WAVE'); ws(12, 'fmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  ws(36, 'data'); v.setUint32(40, n * 2, true);
+  _silence = new Audio(URL.createObjectURL(new Blob([buf], { type: 'audio/wav' })));
+  _silence.loop = true;
+  _silence.volume = 0.01;
+  return _silence;
+}
+async function keepAwake() {
+  try {
+    if ('wakeLock' in navigator && !player.wl) player.wl = await navigator.wakeLock.request('screen');
+  } catch (e) { /* not supported or denied — narration still works */ }
+}
+function releaseAwake() {
+  try { if (player.wl) { player.wl.release(); player.wl = null; } } catch (e) {}
+}
+function setMediaSession(state) {
+  if (!('mediaSession' in navigator)) return;
+  try {
+    if (player.book) {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: player.book.title,
+        artist: 'Echo Library',
+        artwork: player.book.cover ? [{ src: player.book.cover, sizes: '320x427', type: 'image/jpeg' }] : []
+      });
+    }
+    navigator.mediaSession.playbackState = state;
+  } catch (e) {}
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && player.playing) keepAwake();
+});
+
 /* ================= Player state ================= */
 const RATES = [0.75, 0.9, 1, 1.1, 1.25, 1.5, 2];
 const SLEEP_OPTS = [0, 15, 30, 45, 60]; // minutes, 0 = off
@@ -603,6 +731,7 @@ function currentVoice() {
 function savePosition() {
   if (!player.book) return;
   player.book.pos = player.idx;
+  player.book.lastAt = Date.now();
   dbPut(player.book).catch(() => {});
 }
 
@@ -633,6 +762,11 @@ function speakNext() {
   const s = player.book.sentences[player.idx];
   if (!s) { // finished the book
     player.playing = false;
+    statBook(player.book).done = true;
+    saveStats();
+    if (_silence) _silence.pause();
+    releaseAwake();
+    setMediaSession('none');
     savePosition();
     updatePlayerUI();
     toast('🎉 The end! You finished this book.');
@@ -643,8 +777,10 @@ function speakNext() {
   shapeUtterance(u, s[0]);
   const v = currentVoice();
   if (v) u.voice = v;
+  const t0 = Date.now();
   u.onend = () => {
     if (mySession !== player.session || !player.playing) return;
+    addListenTime((Date.now() - t0) / 1000, s[0].split(/\s+/).length);
     const cur = player.book.sentences[player.idx];
     player.idx++;
     if (++player.sinceSave >= 5) { player.sinceSave = 0; savePosition(); }
@@ -669,6 +805,9 @@ function play() {
   player.playing = true;
   player.session++;
   speechSynthesis.cancel();
+  silence().play().catch(() => {});
+  keepAwake();
+  setMediaSession('playing');
   speakNext();
   updatePlayerUI();
 }
@@ -676,6 +815,9 @@ function pause() {
   player.playing = false;
   player.session++;
   speechSynthesis.cancel();
+  if (_silence) _silence.pause();
+  releaseAwake();
+  setMediaSession('paused');
   savePosition();
   updatePlayerUI();
 }
@@ -722,6 +864,9 @@ function stopPlaybackAndLeave() {
   player.playing = false;
   player.session++;
   speechSynthesis.cancel();
+  if (_silence) _silence.pause();
+  releaseAwake();
+  setMediaSession('none');
   clearTimeout(player.sleepTimer);
   player.sleepMin = 0;
   savePosition();
@@ -729,6 +874,106 @@ function stopPlaybackAndLeave() {
   player.renderedPage = -1;
 }
 window.addEventListener('beforeunload', () => { if (player.book) savePosition(); });
+
+/* ================= Stats view ================= */
+async function renderStats() {
+  stopSpeechIfLeavingPlayer();
+  const books = await dbAll();
+  const totalSec = Object.values(stats.days).reduce((a, b) => a + b, 0);
+  const today = stats.days[dayKey(new Date())] || 0;
+  const days7 = [];
+  for (let i = 6; i >= 0; i--) {
+    const d = new Date(); d.setDate(d.getDate() - i);
+    days7.push({ lbl: ['Su','Mo','Tu','We','Th','Fr','Sa'][d.getDay()], sec: stats.days[dayKey(d)] || 0 });
+  }
+  const week = days7.reduce((a, d) => a + d.sec, 0);
+  const maxDay = Math.max(1, ...days7.map(d => d.sec));
+  const finished = Object.values(stats.books).filter(sb => sb.done).length;
+  let bm = 0, hl = 0, nt = 0;
+  books.forEach(b => {
+    bm += (b.bookmarks || []).length;
+    hl += Object.keys(b.highlights || {}).length + (b.wordMarks || []).length;
+    nt += (b.notes || []).length + (b.wordMarks || []).filter(w => w.note).length;
+  });
+  const bookRows = books
+    .map(b => ({ b, sec: (stats.books[b.id] || {}).sec || 0 }))
+    .sort((a, z) => z.sec - a.sec)
+    .map(({ b, sec }) => {
+      const pct = b.sentences.length ? Math.round(100 * b.pos / b.sentences.length) : 0;
+      const done = (stats.books[b.id] || {}).done;
+      return `<div class="sbook"><span>${done ? '✅ ' : ''}${escapeHtml(b.title)}</span>
+        <span class="sbook-min">${fmtMin(sec)} · ${done ? 'finished' : pct + '%'}</span></div>`;
+    }).join('');
+  $('#view').innerHTML = `
+    <button class="back-btn" data-action="back">‹ Library</button>
+    <h1 class="stats-h1">📊 Your listening</h1>
+    <div class="stat-grid">
+      <div class="stat-card"><div class="stat-num">${fmtMin(today)}</div><div class="stat-lbl">Today</div></div>
+      <div class="stat-card"><div class="stat-num">${fmtMin(week)}</div><div class="stat-lbl">Last 7 days</div></div>
+      <div class="stat-card"><div class="stat-num">${fmtMin(totalSec)}</div><div class="stat-lbl">All time</div></div>
+      <div class="stat-card"><div class="stat-num">${calcStreak()}🔥</div><div class="stat-lbl">Day streak</div></div>
+      <div class="stat-card"><div class="stat-num">${stats.words.toLocaleString()}</div><div class="stat-lbl">Words heard</div></div>
+      <div class="stat-card"><div class="stat-num">${finished}</div><div class="stat-lbl">Books finished</div></div>
+    </div>
+    <div class="bars">${days7.map(d => `
+      <div class="bar-wrap">
+        <div class="bar" style="height:${Math.max(3, Math.round(100 * d.sec / maxDay))}%" title="${fmtMin(d.sec)}"></div>
+        <div class="bar-lbl">${d.lbl}</div>
+      </div>`).join('')}
+    </div>
+    <div class="stat-card">
+      <div class="stat-lbl" style="margin-bottom:8px">Your books</div>
+      ${bookRows || '<div class="sbook">No listening yet — pick a book and press play!</div>'}
+      <div class="stat-lbl" style="margin-top:14px">✍️ ${bm} bookmarks · ${hl} highlights · ${nt} notes</div>
+    </div>`;
+}
+
+/* ================= Recommendations ================= */
+const STOPWORDS = new Set(['the','and','for','with','your','from','that','this','edition','guide','book','into','how','what','when']);
+function titleKeywords(t) {
+  return t.toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length > 3 && !STOPWORDS.has(w));
+}
+function recRow(b, reason) {
+  const cover = b.cover ? `<img src="${b.cover}" alt="">` : '<div class="rec-fallback"></div>';
+  return `<div class="rec-row" data-action="open" data-id="${b.id}">${cover}
+    <div class="rec-info">
+      <div class="rec-title">${escapeHtml(b.title)}</div>
+      <div class="rec-reason">${escapeHtml(reason)}</div>
+    </div><span class="rec-go">▶</span></div>`;
+}
+async function loadDiscover(books) {
+  const holder = $('#discover');
+  if (!holder) return;
+  const seed = books.filter(b => b.pos > 0)
+    .sort((a, z) => ((stats.books[z.id] || {}).sec || 0) - ((stats.books[a.id] || {}).sec || 0))[0] || books[0];
+  if (!seed) return;
+  const q = titleKeywords(seed.title).slice(0, 4).join(' ') || seed.title;
+  try {
+    const res = await fetch('https://openlibrary.org/search.json?q=' + encodeURIComponent(q) +
+      '&limit=12&fields=title,author_name,cover_i,key');
+    if (!res.ok) return;
+    const data = await res.json();
+    const mine = new Set(books.map(b => b.title.toLowerCase()));
+    const seen = new Set();
+    const picks = (data.docs || []).filter(d => {
+      if (!d.title || mine.has(d.title.toLowerCase()) || seen.has(d.title.toLowerCase())) return false;
+      seen.add(d.title.toLowerCase());
+      return true;
+    }).slice(0, 6);
+    if (!picks.length) return;
+    holder.innerHTML = `
+      <h2 class="sec-title">🔎 Because you're listening to “${escapeHtml(snippetOf(seed.title, 40))}”</h2>
+      <div class="disc-row">${picks.map(d => {
+        const img = d.cover_i ? `https://covers.openlibrary.org/b/id/${d.cover_i}-M.jpg` : null;
+        const link = 'https://openlibrary.org' + (d.key || '');
+        return `<a class="disc-card" href="${escapeHtml(link)}" target="_blank" rel="noopener">
+          ${img ? `<img src="${escapeHtml(img)}" alt="" loading="lazy">` : '<div class="disc-noimg">📕</div>'}
+          <div class="disc-title">${escapeHtml(d.title)}</div>
+          <div class="disc-auth">${escapeHtml((d.author_name || []).slice(0, 2).join(', '))}</div></a>`;
+      }).join('')}</div>
+      <div class="disc-note">Tap a book to learn more on Open Library. Once you have its PDF, add it to your shelf here.</div>`;
+  } catch (e) { /* offline — quietly skip discovery */ }
+}
 
 /* ================= Views ================= */
 async function renderLibrary() {
@@ -752,12 +997,34 @@ async function renderLibrary() {
       </div>`;
   }).join('');
 
+  // "For you": resume what you were listening to + similar unstarted books
+  let forYou = '';
+  if (books.length) {
+    const inProg = books.filter(b => b.pos > 0 && b.pos < b.sentences.length - 1)
+      .sort((a, z) => (z.lastAt || 0) - (a.lastAt || 0));
+    const seedWords = new Set();
+    books.filter(b => b.pos > 0).forEach(b => titleKeywords(b.title).forEach(w => seedWords.add(w)));
+    const upNext = books.filter(b => !b.pos)
+      .map(b => ({ b, score: titleKeywords(b.title).filter(w => seedWords.has(w)).length }))
+      .sort((a, z) => z.score - a.score || z.b.addedAt - a.b.addedAt)
+      .slice(0, 3);
+    const rows = [];
+    if (inProg[0]) {
+      const pct = Math.round(100 * inProg[0].pos / inProg[0].sentences.length);
+      rows.push(recRow(inProg[0], `Continue listening — you're ${pct}% in`));
+    }
+    upNext.forEach(u => rows.push(recRow(u.b,
+      u.score ? 'Similar to what you\'ve been listening to' : 'Fresh on your shelf — not started yet')));
+    if (rows.length) forYou = `<h2 class="sec-title">✨ For you</h2><div class="rec-list">${rows.join('')}</div>`;
+    forYou += '<div id="discover"></div>';
+  }
+
   view.innerHTML = `
     <div class="lib-toolbar">
       <h1>Your Library</h1>
       <button class="add-btn" data-action="add">＋ Add PDFs</button>
     </div>
-    ${books.length ? `<div class="book-grid">${grid}</div>` : `
+    ${books.length ? `<div class="book-grid">${grid}</div>${forYou}` : `
       <div class="empty-state" id="empty-state">
         <div class="big">📚</div>
         <h2>No books yet</h2>
@@ -766,6 +1033,7 @@ async function renderLibrary() {
         <button class="add-btn" data-action="add">＋ Add your first PDF</button>
       </div>`}
   `;
+  if (books.length) loadDiscover(books);
 }
 
 async function openBook(id) {
@@ -1332,6 +1600,17 @@ $('#theme-btn').addEventListener('click', () =>
   applyTheme(document.body.dataset.theme === 'dark' ? 'light' : 'dark'));
 // Clicking the mini-toolbar must not clear the text selection it acts on.
 $('#mini-bar').addEventListener('mousedown', e => e.preventDefault());
+$('#stats-btn').addEventListener('click', renderStats);
+
+// Lock-screen / headset media controls
+if ('mediaSession' in navigator) {
+  try {
+    navigator.mediaSession.setActionHandler('play', () => play());
+    navigator.mediaSession.setActionHandler('pause', () => pause());
+    navigator.mediaSession.setActionHandler('previoustrack', () => jumpTo(player.idx - 1));
+    navigator.mediaSession.setActionHandler('nexttrack', () => jumpTo(player.idx + 1));
+  } catch (e) {}
+}
 
 // Drag & drop import
 window.addEventListener('dragover', e => {
